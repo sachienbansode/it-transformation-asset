@@ -1,152 +1,169 @@
 {
- "2.21": [
-  "IT Assets › Data Collection: the administrator chooses what the NIYTRI agent collects and IT Hub shows — always collected: device health, sign-in / sign-out, failed sign-ins; optional: active / idle time, applications used, installed software, network details, screen lock / unlock",
-  "Switching an item off stops collecting it and hides what was already collected (kept in the database, shown again when switched on); reason required; full change history; Super Admin only",
-  "Exclusion list: chosen employees get only the mandatory data collected; their optional data already collected is not shown",
-  "Agent 1.3.0: sign-in activity from the Windows Security log (sign-in / sign-out, failed attempts with reason and remote address, lock / unlock); shown on each device; 10+ failed sign-ins in an hour raise a health alert",
-  "Deleting collected usage data from the tracking rules is turned off — collected data is always kept"
- ],
- "2.20": [
-  "Admin › Settings › Modules: switch IT – Drishti, Performance, IT Assets, ITSM, Chats, Audit & Compliance and Policies on / off. Off = not in the menu, menu search or pages, and its API closed — for everyone, Super Admin included; data kept; reason required; audited",
-  "Policies switched off also lifts the overdue-policy access lock",
-  "Service request category 'IT Procurement' with 10 sub-categories (laptop / desktop, monitors & accessories, mobile, printer, network / server hardware, software licence, cloud / SaaS, AMC renewal, consumables, others): own questions (item, quantity, new / replacement, reason, estimated cost, needed by, vendor) and purchase checklist (stock check, quotes, finance approval, PO, delivery, Asset Registry, hand-over); manager approval through the hardware workflow"
- ],
- "2.19": [
-  "Files & storage: move files saved before the storage was set up (ticket attachments, policy PDFs, chat files, audit evidence and templates, profile photos) into their folders — each read back and checked; server copies kept in _moved-to-cloud",
-  "Uploads never attached to a record (form closed without saving) removed automatically every day after 7 days, only when no ticket, document, template or profile uses them; 'Remove now' button",
-  "Chat files stay read-only for audit; the only change allowed is moving the same encrypted file to the storage"
- ],
- "2.18": [
-  "Ticket view and edit open full page for incidents, service requests, problems and changes",
-  "Edit: form on the left; workflow, related records, comments / trail and approvals on the right (stacked on phones)",
-  "View: details in two columns on wide screens"
- ],
- "2.17": [
-  "Ticket trail for incidents, service requests, problems and changes: every save records each changed field (old → new, long text expandable), status, assignment, files added / removed — latest on top with date, time and who",
-  "Comments: the assigned team, ITSM Admin and the person who raised the ticket add comments in Edit; comments cannot be edited or deleted; the requester is notified",
-  "Description is fixed once the ticket is raised — further information goes in as a comment"
- ],
- "2.16": [
-  "File storage errors now say the real cause: storage firewall (add the VM's virtual network / subnet), wrong key, key access turned off, managed identity without the role, or SAS missing a permission"
- ],
- "2.15": [
-  "File storage for ALL files (Azure Blob / Amazon S3): ticket attachments, policy PDFs, chat files, screen recordings, audit evidence and templates, profile photos",
-  "Container created automatically on Save; test writes, reads and removes a file; sign-in by the VM's managed identity (recommended), storage account key or SAS",
-  "Folders by purpose inside one main folder: chats/recordings, chats/attachments, itsm/incidents|problems|changes|service-requests/<ticket no>, policies/<POL code>, compliance/evidence, compliance/templates, users/photos, uploads/pending",
-  "Readable file names: date-time (IST) + clean original name, e.g. itsm/incidents/INC-00012/2026-11-27_15-32-10_printer-jam.png",
-  "Admin › Settings split into tabs: General & branding, Sign-in & security, Files & storage, Chats & remote support, Notifications; menu search opens each tab"
- ],
- "2.14": [
-  "Menu search finds the cloud file storage settings ('blob', 'azure', 's3', 'storage') and opens Admin › Settings scrolled to the card",
-  "Storage card renamed 'Cloud file storage — Azure Blob / Amazon S3' (was 'Screen-session recordings')"
- ],
- "2.13": [
-  "Ticket view (eye icon) is read-only for incidents, service requests, problems and changes: no workflow moves, approvals, Link / Unlink, major incident actions, checklist ticks, ratings, known-error publish, review after go-live or Raise change",
-  "All those actions are in Edit / Work on, with the form refreshed after each workflow step",
-  "Edit stays available where an action is still possible: a requester can open a resolved incident or completed request to reopen it; the team can open completed / failed / rolled-back changes to record the review and close, and resolved problems to close them"
- ],
- "2.12": [
-  "Change Request categories now have sub-categories: Application (Bug fix, Enhancement / change request, New feature, Configuration change, Version upgrade / patch, Report change, Integration, Data fix), Software, Hardware, Infrastructure, Network, Database, Cloud, Security, End-User, Process, Others",
-  "Problem categories now have sub-categories (e.g. Application: Recurring error / bug, Performance, Integration failure, Data quality)",
-  "Change form shows the workflow that will apply (Normal → CAB, Emergency, Standard) next to the team and closure date, with a short explanation of each change type",
-  "IT Assets › Agent Download (Asset Managers and administrators): download the installer, install on one computer or many (Intune / SCCM / Group Policy), check it, uninstall it, troubleshooting",
-  "Menu search covers the whole app: searches by meaning (e.g. 'uninstall', 'freeze', 'email alerts'), finds pages and tabs that are not menu items, respects access, and can search records (tickets, assets, people)"
- ],
- "2.11": [
-  "Change risk score: 6 questions (users affected, downtime, testing, rollback, experience, vendor) + environment → score 0–100 sets Low / Medium / High",
-  "Implementation window (start / end) with clash check against other changes on the same application, environment or team",
-  "Change freeze windows (ITSM Admin): Normal / Standard changes cannot be planned or started inside one; Emergency allowed",
-  "Approval board (CAB): changes waiting for approval with risk, clashes and rollback plan, approve / reject in place; schedule by day; reviews due; freeze windows",
-  "Review after go-live: outcome, notes, lessons and incidents caused — required before closing Normal / Emergency (and failed / rolled-back) changes; reminder when a change is done",
-  "Problem root cause analysis: 5 Whys, fishbone or timeline; root cause category; permanent fix. Root cause needed for Root Cause Identified, workaround for Known Error, permanent fix for sign-off / Resolved",
-  "Known errors published to the knowledge base automatically (symptoms, workaround, root cause, fix) and kept up to date",
-  "Incident form shows matching known errors with their workaround; the team can link the article to the ticket",
-  "ITSM End-to-End Design document (.docx)"
- ],
- "2.10": [
-  "Policy decision log: the 'Text SHA-256' column is now 'Fingerprint of the accepted text (SHA-256)' — proof of exactly which wording each person accepted",
-  "IP address removed from decision log and acceptance downloads; still kept in the database as evidence",
-  "Policy type (Policy / Notice / Consent), policy code and name added to downloads and to My decision history"
- ],
- "2.09": [
-  "Service request catalogue: each category / item asks its own questions (text, list, yes / no, date, number, person); ready-made questions for all 12 request categories",
-  "Fulfilment checklist per request (from the item); the team ticks steps, can add steps, a request cannot be completed with open steps",
-  "ITSM Setup › Categories: edit questions and checklist per category or item"
- ],
- "2.08": [
-  "Admin › Users: separate Access roles column; Employee is the default role for every internal user (cannot be removed)",
-  "Reporting manager in User Master; Org tree view (people under their manager, unmapped people under the Super Admin)",
-  "Policy emails: on / off and editable HTML templates (new, updated, reminder, read again) with preview and test; one email per person"
- ],
- "2.07": [
-  "ITSM Setup › Categories: search (category, sub-category or team), categories collapsed by default, expand / collapse one or all"
- ],
- "2.06": [
-  "New role 'Policy Owner' — full rights on the Policy Register",
-  "Multi-role: a person keeps the Employee role next to any other roles (e.g. Employee + Policy Owner, ITSM Agent + Policy Owner); start page picked from the strongest role",
-  "Sign-in code email: centred, phone friendly, code easy to copy"
- ],
- "2.05": [
-  "Incident priority set automatically from impact × urgency (ITSM Setup › Priority matrix); the service desk can set it by hand",
-  "Major incidents: declare with business impact and bridge / war-room link, stakeholder updates, stand down — each emailed (alerts editable); red MAJOR badge and banner",
-  "Parent / child incidents: link duplicates to one main incident; resolving it resolves them all",
-  "Repeat incidents: banner when similar incidents keep coming; create one problem and link them all"
- ],
- "2.04": [
-  "Problems and changes are assigned like incidents: the category decides the team (IT Helpdesk by default), assign to a team member, pass to another team with a reason, expected closure date",
-  "Email alerts for problems and changes (team, assignee, raiser)",
-  "Reopening a resolved ticket works with workflows switched on",
-  "Same-name users: the person in the ticket's team is chosen when assigning",
-  "ITSM Setup › Categories has Problem and Change Request tabs"
- ],
- "2.03": [
-  "New ticket forms for incidents, service requests, problems and changes: sections, colour per ticket type, buttons always visible, full screen on phones",
-  "Attach files while raising any ticket (drag & drop); the person who raised a ticket can add files later",
-  "Environment (Dev / UAT / PROD) and affected applications (Bloomberg, Teravista Symphony, KFIN, or type another) on every ticket — lists editable in Masters",
-  "'Others' category and sub-category everywhere",
-  "ITSM dashboard: no health score until there are tickets"
- ],
- "2.02": [
-  "Installed versions: one line per version with its main changes; an install that was stopped shows as Interrupted (never two Running)",
-  "deploy.sh: one deploy at a time; Ctrl+C / disconnect recorded as Interrupted"
- ],
- "2.01": [
-  "New branded HTML design for every email (logo, company, buttons, details table)",
-  "Sign-in code email redesigned; the real error is shown when the code cannot be emailed",
-  "SMTP form: display name and username explained; sign-in page shows the company name"
- ],
- "2.0": [
-  "ITSM teams: escalation level 1 and 2",
-  "ITSM Setup › Email alerts: 10 ticket alerts — choose who receives each, edit the templates, preview and test",
-  "Requester can reopen a resolved ticket within 7 days",
-  "Version numbers now in X.XX form"
- ],
- "1.100.1": [
-  "Users export: department name, Super Admin label, sign-in method and MFA method"
- ],
- "1.100.0": [
-  "Admin › Integrations: a Test button for email (Microsoft 365 / SMTP), SSO, storage, push, previews and the app address"
- ],
- "1.99.0": [
-  "Password policy (length, complexity, history, expiry)",
-  "Forced password change screen has a Sign out button"
- ],
- "1.98.0": [
-  "One sign-in method per user (Microsoft 365 or IT Hub password); Super Admin MFA mandatory",
-  "Emailed code after Microsoft sign-in (optional)",
-  "Session timeout 4 hours",
-  "Type to search in every drop-down"
- ],
- "1.97.0": [
-  "Super Admin (Full Access) label; MFA can be required per role"
- ],
- "1.96.0": [
-  "Default master lists filled on empty installations"
- ],
- "1.95.0": [
-  "Hardened Microsoft SSO with a Test SSO button"
- ],
- "1.94.0": [
-  "Change password and two-step sign-in (authenticator app or emailed code)"
- ]
+  "2.24": [
+    "Reassign an issued asset straight to another employee: the current handover is closed (returned to store) and a new handover is created, in one step.",
+    "Reassign from the asset's lifecycle actions, from the new row icon in the Asset Registry, or by ticking assets under “With employees” in Issue / reassign (several at once).",
+    "The dialog shows who holds the asset now; reassigning to the same holder is refused. Plain Issue on a held asset says to use Reassign.",
+    "Asset trail shows Returned → Issued with “reassigned via Reassign”; audit log records Reassigned (from …)."
+  ],
+  "2.23": [
+    "Admin › Settings › 'IT Assets & Agent' tab: Agent settings, Data collection, Device policy, Agent download & keys in one place (removed from the IT Assets menu; menu search finds them)",
+    "New agent settings screen: health report interval, history retention, alert limits (disk, battery, updates, restart, offline, idle), when health items raise incidents, require signed requests, support-chat auto-close — reason required, kept in history and audit",
+    "Asset staff still install agents from Device Health › Install agent / keys"
+  ],
+  "2.22": [
+    "Issue assets made easier: the picker shows Ready to issue / With employees / Repair-retired-other with counts, searches tag, name, serial, model, type, owner and location, and explains why nothing is ready (and where to add assets)",
+    "Assets 'In Use' that nobody holds (imported, shared, spare) can now be issued, not only 'In Stock'",
+    "Asset Registry: 'Issue to employee' button and an issue icon on every asset that is ready to issue",
+    "Clear message when an asset is already with someone (return it first or reassign)"
+  ],
+  "2.21": [
+    "IT Assets › Data Collection: the administrator chooses what the NIYTRI agent collects and IT Hub shows — always collected: device health, sign-in / sign-out, failed sign-ins; optional: active / idle time, applications used, installed software, network details, screen lock / unlock",
+    "Switching an item off stops collecting it and hides what was already collected (kept in the database, shown again when switched on); reason required; full change history; Super Admin only",
+    "Exclusion list: chosen employees get only the mandatory data collected; their optional data already collected is not shown",
+    "Agent 1.3.0: sign-in activity from the Windows Security log (sign-in / sign-out, failed attempts with reason and remote address, lock / unlock); shown on each device; 10+ failed sign-ins in an hour raise a health alert",
+    "Deleting collected usage data from the tracking rules is turned off — collected data is always kept"
+  ],
+  "2.20": [
+    "Admin › Settings › Modules: switch IT – Drishti, Performance, IT Assets, ITSM, Chats, Audit & Compliance and Policies on / off. Off = not in the menu, menu search or pages, and its API closed — for everyone, Super Admin included; data kept; reason required; audited",
+    "Policies switched off also lifts the overdue-policy access lock",
+    "Service request category 'IT Procurement' with 10 sub-categories (laptop / desktop, monitors & accessories, mobile, printer, network / server hardware, software licence, cloud / SaaS, AMC renewal, consumables, others): own questions (item, quantity, new / replacement, reason, estimated cost, needed by, vendor) and purchase checklist (stock check, quotes, finance approval, PO, delivery, Asset Registry, hand-over); manager approval through the hardware workflow"
+  ],
+  "2.19": [
+    "Files & storage: move files saved before the storage was set up (ticket attachments, policy PDFs, chat files, audit evidence and templates, profile photos) into their folders — each read back and checked; server copies kept in _moved-to-cloud",
+    "Uploads never attached to a record (form closed without saving) removed automatically every day after 7 days, only when no ticket, document, template or profile uses them; 'Remove now' button",
+    "Chat files stay read-only for audit; the only change allowed is moving the same encrypted file to the storage"
+  ],
+  "2.18": [
+    "Ticket view and edit open full page for incidents, service requests, problems and changes",
+    "Edit: form on the left; workflow, related records, comments / trail and approvals on the right (stacked on phones)",
+    "View: details in two columns on wide screens"
+  ],
+  "2.17": [
+    "Ticket trail for incidents, service requests, problems and changes: every save records each changed field (old → new, long text expandable), status, assignment, files added / removed — latest on top with date, time and who",
+    "Comments: the assigned team, ITSM Admin and the person who raised the ticket add comments in Edit; comments cannot be edited or deleted; the requester is notified",
+    "Description is fixed once the ticket is raised — further information goes in as a comment"
+  ],
+  "2.16": [
+    "File storage errors now say the real cause: storage firewall (add the VM's virtual network / subnet), wrong key, key access turned off, managed identity without the role, or SAS missing a permission"
+  ],
+  "2.15": [
+    "File storage for ALL files (Azure Blob / Amazon S3): ticket attachments, policy PDFs, chat files, screen recordings, audit evidence and templates, profile photos",
+    "Container created automatically on Save; test writes, reads and removes a file; sign-in by the VM's managed identity (recommended), storage account key or SAS",
+    "Folders by purpose inside one main folder: chats/recordings, chats/attachments, itsm/incidents|problems|changes|service-requests/<ticket no>, policies/<POL code>, compliance/evidence, compliance/templates, users/photos, uploads/pending",
+    "Readable file names: date-time (IST) + clean original name, e.g. itsm/incidents/INC-00012/2026-11-27_15-32-10_printer-jam.png",
+    "Admin › Settings split into tabs: General & branding, Sign-in & security, Files & storage, Chats & remote support, Notifications; menu search opens each tab"
+  ],
+  "2.14": [
+    "Menu search finds the cloud file storage settings ('blob', 'azure', 's3', 'storage') and opens Admin › Settings scrolled to the card",
+    "Storage card renamed 'Cloud file storage — Azure Blob / Amazon S3' (was 'Screen-session recordings')"
+  ],
+  "2.13": [
+    "Ticket view (eye icon) is read-only for incidents, service requests, problems and changes: no workflow moves, approvals, Link / Unlink, major incident actions, checklist ticks, ratings, known-error publish, review after go-live or Raise change",
+    "All those actions are in Edit / Work on, with the form refreshed after each workflow step",
+    "Edit stays available where an action is still possible: a requester can open a resolved incident or completed request to reopen it; the team can open completed / failed / rolled-back changes to record the review and close, and resolved problems to close them"
+  ],
+  "2.12": [
+    "Change Request categories now have sub-categories: Application (Bug fix, Enhancement / change request, New feature, Configuration change, Version upgrade / patch, Report change, Integration, Data fix), Software, Hardware, Infrastructure, Network, Database, Cloud, Security, End-User, Process, Others",
+    "Problem categories now have sub-categories (e.g. Application: Recurring error / bug, Performance, Integration failure, Data quality)",
+    "Change form shows the workflow that will apply (Normal → CAB, Emergency, Standard) next to the team and closure date, with a short explanation of each change type",
+    "IT Assets › Agent Download (Asset Managers and administrators): download the installer, install on one computer or many (Intune / SCCM / Group Policy), check it, uninstall it, troubleshooting",
+    "Menu search covers the whole app: searches by meaning (e.g. 'uninstall', 'freeze', 'email alerts'), finds pages and tabs that are not menu items, respects access, and can search records (tickets, assets, people)"
+  ],
+  "2.11": [
+    "Change risk score: 6 questions (users affected, downtime, testing, rollback, experience, vendor) + environment → score 0–100 sets Low / Medium / High",
+    "Implementation window (start / end) with clash check against other changes on the same application, environment or team",
+    "Change freeze windows (ITSM Admin): Normal / Standard changes cannot be planned or started inside one; Emergency allowed",
+    "Approval board (CAB): changes waiting for approval with risk, clashes and rollback plan, approve / reject in place; schedule by day; reviews due; freeze windows",
+    "Review after go-live: outcome, notes, lessons and incidents caused — required before closing Normal / Emergency (and failed / rolled-back) changes; reminder when a change is done",
+    "Problem root cause analysis: 5 Whys, fishbone or timeline; root cause category; permanent fix. Root cause needed for Root Cause Identified, workaround for Known Error, permanent fix for sign-off / Resolved",
+    "Known errors published to the knowledge base automatically (symptoms, workaround, root cause, fix) and kept up to date",
+    "Incident form shows matching known errors with their workaround; the team can link the article to the ticket",
+    "ITSM End-to-End Design document (.docx)"
+  ],
+  "2.10": [
+    "Policy decision log: the 'Text SHA-256' column is now 'Fingerprint of the accepted text (SHA-256)' — proof of exactly which wording each person accepted",
+    "IP address removed from decision log and acceptance downloads; still kept in the database as evidence",
+    "Policy type (Policy / Notice / Consent), policy code and name added to downloads and to My decision history"
+  ],
+  "2.09": [
+    "Service request catalogue: each category / item asks its own questions (text, list, yes / no, date, number, person); ready-made questions for all 12 request categories",
+    "Fulfilment checklist per request (from the item); the team ticks steps, can add steps, a request cannot be completed with open steps",
+    "ITSM Setup › Categories: edit questions and checklist per category or item"
+  ],
+  "2.08": [
+    "Admin › Users: separate Access roles column; Employee is the default role for every internal user (cannot be removed)",
+    "Reporting manager in User Master; Org tree view (people under their manager, unmapped people under the Super Admin)",
+    "Policy emails: on / off and editable HTML templates (new, updated, reminder, read again) with preview and test; one email per person"
+  ],
+  "2.07": [
+    "ITSM Setup › Categories: search (category, sub-category or team), categories collapsed by default, expand / collapse one or all"
+  ],
+  "2.06": [
+    "New role 'Policy Owner' — full rights on the Policy Register",
+    "Multi-role: a person keeps the Employee role next to any other roles (e.g. Employee + Policy Owner, ITSM Agent + Policy Owner); start page picked from the strongest role",
+    "Sign-in code email: centred, phone friendly, code easy to copy"
+  ],
+  "2.05": [
+    "Incident priority set automatically from impact × urgency (ITSM Setup › Priority matrix); the service desk can set it by hand",
+    "Major incidents: declare with business impact and bridge / war-room link, stakeholder updates, stand down — each emailed (alerts editable); red MAJOR badge and banner",
+    "Parent / child incidents: link duplicates to one main incident; resolving it resolves them all",
+    "Repeat incidents: banner when similar incidents keep coming; create one problem and link them all"
+  ],
+  "2.04": [
+    "Problems and changes are assigned like incidents: the category decides the team (IT Helpdesk by default), assign to a team member, pass to another team with a reason, expected closure date",
+    "Email alerts for problems and changes (team, assignee, raiser)",
+    "Reopening a resolved ticket works with workflows switched on",
+    "Same-name users: the person in the ticket's team is chosen when assigning",
+    "ITSM Setup › Categories has Problem and Change Request tabs"
+  ],
+  "2.03": [
+    "New ticket forms for incidents, service requests, problems and changes: sections, colour per ticket type, buttons always visible, full screen on phones",
+    "Attach files while raising any ticket (drag & drop); the person who raised a ticket can add files later",
+    "Environment (Dev / UAT / PROD) and affected applications (Bloomberg, Teravista Symphony, KFIN, or type another) on every ticket — lists editable in Masters",
+    "'Others' category and sub-category everywhere",
+    "ITSM dashboard: no health score until there are tickets"
+  ],
+  "2.02": [
+    "Installed versions: one line per version with its main changes; an install that was stopped shows as Interrupted (never two Running)",
+    "deploy.sh: one deploy at a time; Ctrl+C / disconnect recorded as Interrupted"
+  ],
+  "2.01": [
+    "New branded HTML design for every email (logo, company, buttons, details table)",
+    "Sign-in code email redesigned; the real error is shown when the code cannot be emailed",
+    "SMTP form: display name and username explained; sign-in page shows the company name"
+  ],
+  "2.0": [
+    "ITSM teams: escalation level 1 and 2",
+    "ITSM Setup › Email alerts: 10 ticket alerts — choose who receives each, edit the templates, preview and test",
+    "Requester can reopen a resolved ticket within 7 days",
+    "Version numbers now in X.XX form"
+  ],
+  "1.100.1": [
+    "Users export: department name, Super Admin label, sign-in method and MFA method"
+  ],
+  "1.100.0": [
+    "Admin › Integrations: a Test button for email (Microsoft 365 / SMTP), SSO, storage, push, previews and the app address"
+  ],
+  "1.99.0": [
+    "Password policy (length, complexity, history, expiry)",
+    "Forced password change screen has a Sign out button"
+  ],
+  "1.98.0": [
+    "One sign-in method per user (Microsoft 365 or IT Hub password); Super Admin MFA mandatory",
+    "Emailed code after Microsoft sign-in (optional)",
+    "Session timeout 4 hours",
+    "Type to search in every drop-down"
+  ],
+  "1.97.0": [
+    "Super Admin (Full Access) label; MFA can be required per role"
+  ],
+  "1.96.0": [
+    "Default master lists filled on empty installations"
+  ],
+  "1.95.0": [
+    "Hardened Microsoft SSO with a Test SSO button"
+  ],
+  "1.94.0": [
+    "Change password and two-step sign-in (authenticator app or emailed code)"
+  ]
 }

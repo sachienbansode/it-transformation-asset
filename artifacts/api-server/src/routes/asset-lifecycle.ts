@@ -125,7 +125,9 @@ const dmy = (d: string) => { const [y, m, dd] = d.split("-"); return `${dd}-${["
 async function issueOne(tx: any, assetId: number, emp: Employee, h: any, who: { performedBy: string; name: string }) {
   const [asset] = await tx.select().from(assetsTable).where(and(eq(assetsTable.id, assetId), eq(assetsTable.isActive, true)));
   if (!asset) throw new Error(`Asset #${assetId} not found`);
-  if (!canMove(asset.status, "Allocated")) throw new Error(`${asset.assetTag} is "${asset.status}" — only assets In Stock can be issued`);
+  // 2.22: an asset "In Use" that nobody holds (e.g. imported, shared, IT spare) can be issued too
+  const freeInUse = asset.status === "In Use" && !asset.ownerId && !(await tx.select({ id: assetAllocationsTable.id }).from(assetAllocationsTable).where(and(eq(assetAllocationsTable.assetId, asset.id), eq(assetAllocationsTable.status, "Active")))).length;
+  if (!canMove(asset.status, "Allocated") && !freeInUse) throw new Error(asset.status === "Allocated" ? `${asset.assetTag} is already with ${asset.ownerName || "an employee"} — return it first (or use Reassign)` : `${asset.assetTag} is "${asset.status}" — only assets In Stock (or In Use with nobody holding them) can be issued`);
   { const issue = s(h.startDate) || today(); const exp = s(h.expectedReturnDate);
     if (!realDay(issue)) throw new Error(`Issue date "${issue}" is not a valid date`);
     if (issue > today()) throw new Error("Issue date cannot be in the future");
@@ -164,13 +166,14 @@ async function issueOne(tx: any, assetId: number, emp: Employee, h: any, who: { 
 export async function issueOrReassign(tx: any, assetId: number, emp: Employee, h: any, who: { performedBy: string; name: string }, reassign: boolean, via: string) {
   const [asset] = await tx.select().from(assetsTable).where(and(eq(assetsTable.id, assetId), eq(assetsTable.isActive, true)));
   if (!asset) throw new Error("Asset not found");
-  if (asset.status === "Allocated" && (asset.ownerEmployeeCode || "").toLowerCase() === emp.employeeCode.toLowerCase()) return { action: "Unchanged", assetTag: asset.assetTag };
-  if (asset.status === "Allocated") {
+  const held = asset.status === "Allocated" || (asset.status === "In Use" && !!asset.ownerName);   // 2.24: In Use with a holder counts as held
+  if (held && (asset.ownerEmployeeCode || "").toLowerCase() === emp.employeeCode.toLowerCase()) throw new Error(`${asset.assetTag} is already with ${asset.ownerName} (${asset.ownerEmployeeCode})`);
+  if (held) {
     const from = `${asset.ownerName || "—"}${asset.ownerEmployeeCode ? ` (${asset.ownerEmployeeCode})` : ""}`;
     if (!reassign) throw new Error(`${asset.assetTag} is with ${from}. Tick "move it from the current holder" to reassign it.`);
     const [al] = await tx.select().from(assetAllocationsTable).where(and(eq(assetAllocationsTable.assetId, asset.id), eq(assetAllocationsTable.status, "Active")));
     if (al) await tx.update(assetAllocationsTable).set({ status: "Returned", endDate: today(), returnCondition: s(h.condition) || "Good", returnRemarks: `Reassigned to ${emp.employeeCode} via ${via}`, receivedBy: who.name, returnedAt: new Date() }).where(eq(assetAllocationsTable.id, al.id));
-    await tx.insert(assetTransactionsTable).values({ assetId: asset.id, action: "Returned", oldStatus: "Allocated", newStatus: "In Stock", userName: who.performedBy, notes: `${al?.handoverNo ?? ""} · from ${from} · reassigned via ${via}`,
+    await tx.insert(assetTransactionsTable).values({ assetId: asset.id, action: "Returned", oldStatus: asset.status, newStatus: "In Stock", userName: who.performedBy, notes: `${al?.handoverNo ?? ""} · from ${from} · reassigned via ${via}`,
       changes: [{ field: "holder", label: "Holder", from, to: "IT store (reassignment)" }] });
     await tx.update(assetsTable).set({ status: "In Stock", ownerId: null, ownerName: null, ownerEmail: null, ownerEmployeeCode: null }).where(eq(assetsTable.id, asset.id));
     const r = await issueOne(tx, asset.id, emp, h, who); return { action: "Reassigned", from, ...r };
@@ -212,8 +215,8 @@ router.post("/assets/:id/issue", requireAuth, async (req, res) => {
     const emp = await readEmployee(req.body);
     if (typeof emp === "string") return fail(res, 400, emp);
     const who = await actor(req);
-    const result = await db.transaction(tx => issueOne(tx, Number(req.params.id), emp, req.body, who));
-    await safeLog({ entityType: "asset", entityId: Number(req.params.id), action: "issue", performedBy: who.performedBy, summary: `Issued ${result.assetTag} to ${emp.userName} (${result.handoverNo})`, newValues: result, context: buildContext(req, "Asset Lifecycle") });
+    const result: any = await db.transaction(tx => req.body?.reassign === true ? issueOrReassign(tx, Number(req.params.id), emp, req.body, who, true, "Reassign") : issueOne(tx, Number(req.params.id), emp, req.body, who));
+    await safeLog({ entityType: "asset", entityId: Number(req.params.id), action: result.action === "Reassigned" ? "reassign" : "issue", performedBy: who.performedBy, summary: `${result.action === "Reassigned" ? `Reassigned (from ${result.from})` : "Issued"} ${result.assetTag} to ${emp.userName} (${result.handoverNo})`, newValues: result, context: buildContext(req, "Asset Lifecycle") });
     res.status(201).json(result);
   } catch (e) { fail(res, 400, e instanceof Error ? e.message : String(e)); }
 });
@@ -225,7 +228,7 @@ router.post("/assets/bulk-issue", requireAuth, async (req, res) => {
     const emp = await readEmployee(req.body);
     if (typeof emp === "string") return fail(res, 400, emp);
     const who = await actor(req);
-    const results = await db.transaction(async tx => { const out = []; for (const id of ids) out.push(await issueOne(tx, id, emp, req.body, who)); return out; });
+    const results: any[] = await db.transaction(async tx => { const out = []; for (const id of ids) out.push(req.body?.reassign === true ? await issueOrReassign(tx, id, emp, req.body, who, true, "Reassign") : await issueOne(tx, id, emp, req.body, who)); return out; });
     await safeLog({ entityType: "asset", action: "bulk_issue", performedBy: who.performedBy, summary: `Issued ${results.length} assets to ${emp.userName}`, newValues: results.map(r => r.handoverNo), context: buildContext(req, "Asset Lifecycle") });
     res.status(201).json({ count: results.length, handovers: results });
   } catch (e) { fail(res, 400, e instanceof Error ? e.message : String(e)); }

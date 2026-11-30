@@ -19,7 +19,7 @@ export type ModuleKey = typeof MODULES[number]["key"];
 const PATHS: [RegExp, ModuleKey][] = [
   [/^\/(dashboard|checklist|roadmap|retirements|applications|aibom|sbom|reports)(\/|$)/, "drishti"],
   [/^\/kpi/, "performance"],
-  [/^\/(assets?(-|\/|$)|maintenance-records|my-assets|my-devices|device-policy|software|agent-collection)/, "assets"],
+  [/^\/(assets?(-|\/|$)|maintenance-records|my-assets|my-devices|device-policy|software|agent-collection|agent-settings)/, "assets"],
   [/^\/(incidents|problems|changes|service-requests|itsm|knowledge-base|sla-policies|approval|approvals|my-approvals|request-tasks|ticket-)/, "itsm"],
   [/^\/(chats?(-|\/|$)|my-it-chats)/, "chats"],
   [/^\/(compliance|auditor-)/, "audit"],

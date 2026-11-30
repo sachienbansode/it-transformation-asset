@@ -13,6 +13,7 @@ import { StatCard } from "@/components/stat-card";
 import { apiFetch } from "@/lib/api";
 import { AckPill, IssueDialog, ReturnDialog, markAcknowledged, printHandoverNote, HolderTag, ResolveIssueDialog } from "@/components/asset-lifecycle";
 import { BulkAssignDialog } from "@/components/bulk-assign";
+import { PickAssets } from "@/components/asset-issue-picker";
 import { Search, UserPlus, Printer, Undo2, FileCheck2, ClipboardList, Clock, AlertTriangle, Download, Upload, Filter, X } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
@@ -199,7 +200,7 @@ export default function AssetHandovers() {
         </CardContent>
       </Card>
 
-      {pickOpen && <PickAssets assets={assets.filter((a: any) => a.status === "In Stock")} onClose={() => setPickOpen(false)} onPick={sel => { setPickOpen(false); setIssueAssets(sel); }} />}
+      {pickOpen && <PickAssets assets={assets} onClose={() => setPickOpen(false)} onPick={sel => { setPickOpen(false); setIssueAssets(sel); }} />}
       {issueAssets && <IssueDialog assets={issueAssets} onClose={() => setIssueAssets(null)} onDone={refresh} />}
       {returnAsset && <ReturnDialog asset={returnAsset} onClose={() => setReturnAsset(null)} onDone={refresh} />}
       {resolve && <ResolveIssueDialog h={resolve} onClose={() => setResolve(null)} onDone={refresh} onReturn={assetOf(resolve) ? () => setReturnAsset(assetOf(resolve)) : undefined} />}
@@ -220,39 +221,3 @@ function FilterSelect({ label, value, options, labels, onChange }: { label: stri
   );
 }
 
-function PickAssets({ assets, onClose, onPick }: { assets: any[]; onClose: () => void; onPick: (a: any[]) => void }) {
-  const [q, setQ] = useState("");
-  const [sel, setSel] = useState<number[]>([]);
-  const list = assets.filter(a => !q.trim() || [a.assetTag, a.name, a.serialNumber, a.type].some((v: string) => v?.toLowerCase().includes(q.trim().toLowerCase())));
-  const toggle = (id: number) => setSel(s => s.includes(id) ? s.filter(x => x !== id) : [...s, id]);
-  return (
-    <Dialog open onOpenChange={o => { if (!o) onClose(); }}>
-      <DialogContent className="max-w-2xl max-h-[88vh] flex flex-col">
-        <DialogHeader>
-          <DialogTitle>Select assets to issue</DialogTitle>
-          <DialogDescription>Only assets that are In Stock can be issued. Pick one or several for the same employee.</DialogDescription>
-        </DialogHeader>
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-          <Input className="pl-9" placeholder="Search tag, name, serial, type…" value={q} onChange={e => setQ(e.target.value)} />
-        </div>
-        <div className="flex-1 overflow-y-auto border rounded-[10px] divide-y">
-          {list.length === 0 && <div className="p-6 text-center text-sm text-muted-foreground">No assets in stock.</div>}
-          {list.map(a => (
-            <label key={a.id} className="flex items-center gap-3 px-3 py-2 hover:bg-accent/40 cursor-pointer">
-              <Checkbox checked={sel.includes(a.id)} onCheckedChange={() => toggle(a.id)} />
-              <div className="min-w-0 flex-1">
-                <div className="text-sm font-semibold text-foreground">{a.assetTag} <span className="font-normal text-muted-foreground">· {a.type}</span></div>
-                <div className="text-xs text-muted-foreground truncate">{a.name} · SN {a.serialNumber}{a.location ? ` · ${a.location}` : ""}</div>
-              </div>
-            </label>
-          ))}
-        </div>
-        <div className="flex justify-start gap-2 pt-3 border-t">
-          <Button disabled={!sel.length} onClick={() => onPick(assets.filter(a => sel.includes(a.id)))}>Continue with {sel.length || ""} asset{sel.length === 1 ? "" : "s"}</Button>
-          <Button variant="outline" onClick={onClose}>Cancel</Button>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}

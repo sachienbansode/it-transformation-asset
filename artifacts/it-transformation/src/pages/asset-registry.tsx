@@ -11,14 +11,15 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Trash2, Edit, Search, Monitor, Box, Eye, Wrench, Archive, Tag, AlertCircle, Loader2, Printer, Download, Upload, FileSpreadsheet, Eraser } from "lucide-react";
+import { UserPlus, Repeat, Plus, Trash2, Edit, Search, Monitor, Box, Eye, Wrench, Archive, Tag, AlertCircle, Loader2, Printer, Download, Upload, FileSpreadsheet, Eraser } from "lucide-react";
 import { StatCard } from "@/components/stat-card";
 import { useAuth } from "@/contexts/auth-context";
 import { Pagination } from "@/components/pagination";
 import { apiFetch } from "@/lib/api";
 import { confirmDialog } from "@/components/confirm-dialog";
 import { AssetRegisterUpload, downloadAssetTemplate, ASSET_TYPES, ASSET_STATUSES } from "@/components/asset-register-upload";
-import { StatusPill, LifecycleButtons, useLifecycleModel, AssetTrail } from "@/components/asset-lifecycle";
+import { StatusPill, LifecycleButtons, useLifecycleModel, AssetTrail, IssueDialog } from "@/components/asset-lifecycle";
+import { PickAssets, issuable, reassignable } from "@/components/asset-issue-picker";
 import { AssetCoveragePanel } from "@/components/asset-finance";
 import { MasterField } from "@/components/master-field";
 import { StickerDialog } from "@/components/asset-sticker";
@@ -39,6 +40,8 @@ export default function AssetRegistry() {
   const { toast } = useToast();
   const { isAdmin: isSysAdmin, user, canAccess } = useAuth();
   const isAdmin = canAccess("asset_registry", "write");
+  const qcIssue = useQueryClient(); const [issuePick, setIssuePick] = useState(false); const [issueList, setIssueList] = useState<any[] | null>(null);   // 2.22 issue from the registry
+  const canIssue = canAccess("asset_allocations", "write") || isAdmin;
   const [search, setSearch] = useState(() => new URLSearchParams(window.location.search).get("q") || "");
   const [filterType, setFilterType] = useState("");
   const [filterStatus, setFilterStatus] = useState("");
@@ -238,6 +241,7 @@ export default function AssetRegistry() {
           <Button variant="outline" size="sm" onClick={() => filtered.length && setStickerAssets(filtered)} disabled={!filtered.length} className="gap-1.5" title="QR stickers for the assets currently listed"><Tag className="w-4 h-4" />QR Stickers ({filtered.length})</Button>
           <Button variant="outline" size="sm" onClick={downloadAssetTemplate} className="gap-1.5"><FileSpreadsheet className="w-4 h-4" />Template</Button>
           {isAdmin && <Button variant="outline" size="sm" onClick={() => setUploadOpen(true)} className="gap-1.5"><Upload className="w-4 h-4" />Upload Register</Button>}
+          {canIssue && <Button variant="outline" onClick={() => setIssuePick(true)} className="gap-2" data-testid="registry-issue"><UserPlus className="w-4 h-4" />Issue / reassign</Button>}
           {isAdmin && <Button onClick={openCreate} className="bg-[#2D7FF9] hover:bg-[#1B63D6] text-white gap-2"><Plus className="w-4 h-4" />Add Asset</Button>}
         </div>
       </div>
@@ -308,6 +312,8 @@ export default function AssetRegistry() {
                       <button onClick={() => setViewModal(a)} className="p-1.5 rounded hover:bg-muted" title="View details"><Eye className="w-3.5 h-3.5 text-muted-foreground" /></button>
                       <button onClick={() => setStickerAssets([a])} className="p-1.5 rounded hover:bg-muted" title="QR sticker"><Tag className="w-3.5 h-3.5 text-[#2D7FF9]" /></button>
                       {isAdmin && <button onClick={() => openEdit(a)} className="p-1.5 rounded hover:bg-muted" title="Edit"><Edit className="w-3.5 h-3.5 text-blue-600" /></button>}
+                      {canIssue && issuable(a) && <button onClick={() => setIssueList([a])} className="p-1.5 rounded hover:bg-muted" title="Issue to employee" data-testid={`issue-${a.assetTag}`}><UserPlus className="w-3.5 h-3.5 text-emerald-600" /></button>}
+                      {canIssue && reassignable(a) && <button onClick={() => setIssueList([a])} className="p-1.5 rounded hover:bg-muted" title={`Reassign (now with ${a.ownerName || "an employee"})`} data-testid={`reassign-${a.assetTag}`}><Repeat className="w-3.5 h-3.5 text-blue-600" /></button>}
                       
                     </div>
                   </TableCell>
@@ -665,6 +671,8 @@ export default function AssetRegistry() {
 
       {/* Sticker Print */}
       {stickerAssets && <StickerDialog assets={stickerAssets} onClose={() => setStickerAssets(null)} />}
+      {issuePick && <PickAssets assets={assets as any[]} onClose={() => setIssuePick(false)} onPick={sel => { setIssuePick(false); setIssueList(sel); }} />}
+      {issueList && <IssueDialog assets={issueList} onClose={() => setIssueList(null)} onDone={() => { setIssueList(null); qcIssue.invalidateQueries({ queryKey: ["assets"] }); qcIssue.invalidateQueries({ queryKey: ["asset-handovers"] }); }} />}
     </div>
   );
 }

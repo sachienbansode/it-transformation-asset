@@ -65,9 +65,10 @@ export function AckPill({ status }: { status?: string | null }) {
 
 /* ─── Which buttons an asset gets ─────────────────────────────────────────── */
 
-type ActionKey = "issue" | "return" | "deploy" | "repair" | "repairDone" | "repairBack" | "retire" | "dispose" | "lost" | "found" | "restock";
+type ActionKey = "issue" | "reassign" | "return" | "deploy" | "repair" | "repairDone" | "repairBack" | "retire" | "dispose" | "lost" | "found" | "restock";
 const ACTION_META: Record<ActionKey, { label: string; icon: React.ElementType; to?: string; danger?: boolean }> = {
   issue: { label: "Issue to employee", icon: UserPlus, to: "Allocated" },
+  reassign: { label: "Reassign to another employee", icon: UserPlus, to: "Allocated" },
   return: { label: "Return", icon: Undo2 },
   deploy: { label: "Deploy (shared / infra)", icon: Server, to: "In Use" },
   repair: { label: "Send for repair", icon: Wrench, to: "Under Maintenance" },
@@ -84,10 +85,10 @@ export function availableActions(asset: any, model?: LifecycleModel): ActionKey[
   if (!model || !asset) return [];
   const st = asset.status as string;
   const holder = !!asset.ownerName && (st === "Allocated" || st === "Under Maintenance");
-  if (st === "Allocated") return ["return", "lost"];
+  if (st === "Allocated") return ["reassign", "return", "lost"];
   if (st === "Under Maintenance" && holder) return ["repairBack", "return", "lost"];
   const nexts = model.transitions[st] || [];
-  const out: ActionKey[] = [];
+  const out: ActionKey[] = st === "In Use" && asset.ownerName ? ["reassign"] : [];
   for (const to of nexts) {
     if (to === "Allocated") out.push("issue");
     else if (to === "In Use") out.push("deploy");
@@ -111,16 +112,16 @@ export function LifecycleButtons({ asset, onDone, size = "sm" }: { asset: any; o
         {actions.map(k => {
           const m = ACTION_META[k]; const Icon = m.icon;
           return (
-            <Button key={k} size={size} variant={k === "issue" ? "default" : "outline"} onClick={() => setOpen(k)}
+            <Button key={k} size={size} variant={k === "issue" || k === "reassign" ? "default" : "outline"} onClick={() => setOpen(k)}
               className={cn("gap-1.5", m.danger && "text-red-600 border-red-500/30 hover:text-red-700")}>
               <Icon className="w-4 h-4" />{m.label}
             </Button>
           );
         })}
       </div>
-      {open === "issue" && <IssueDialog assets={[asset]} onClose={() => setOpen(null)} onDone={onDone} />}
+      {(open === "issue" || open === "reassign") && <IssueDialog assets={[asset]} onClose={() => setOpen(null)} onDone={onDone} />}
       {open === "return" && <ReturnDialog asset={asset} onClose={() => setOpen(null)} onDone={onDone} />}
-      {open && open !== "issue" && open !== "return" && <TransitionDialog asset={asset} action={open} onClose={() => setOpen(null)} onDone={onDone} />}
+      {open && open !== "issue" && open !== "reassign" && open !== "return" && <TransitionDialog asset={asset} action={open} onClose={() => setOpen(null)} onDone={onDone} />}
     </>
   );
 }
@@ -214,6 +215,8 @@ export function IssueDialog({ assets, onClose, onDone }: { assets: any[]; onClos
   const set = (k: string, v: any) => setF((p: any) => ({ ...p, [k]: v }));
   const temp = f.allocationType && f.allocationType !== "Permanent";
   const deptLabel = (k?: string) => (k && depts.find((d: any) => d.key === k)?.label) || k || "";
+  const held = assets.filter(a => a.status === "Allocated" || (a.status === "In Use" && a.ownerName));   // 2.24 — reassign
+  const verb = held.length ? "Reassign" : "Issue";
 
   async function submit() {
     if (!person) { toast({ title: "Select the employee", variant: "destructive" }); return; }
@@ -222,10 +225,13 @@ export function IssueDialog({ assets, onClose, onDone }: { assets: any[]; onClos
       userId: person.id, employeeCode: person.employeeCode,   // the server takes name / email / type from User Master
       department: f.department || deptLabel(person.department) || null, location: f.location,
       allocationType: f.allocationType, expectedReturnDate: temp ? f.expectedReturnDate : null, condition: f.condition,
-      accessories: f.accessories, startDate: f.startDate, notes: f.notes,
+      accessories: f.accessories, startDate: f.startDate, notes: f.notes, reassign: held.length > 0,
     };
+    const same = held.filter(a => person && (a.ownerEmployeeCode || "").toLowerCase() === (person.employeeCode || "").toLowerCase());
+    if (same.length) { toast({ title: `${same.map(a => a.assetTag).join(", ")} already with ${person.name}`, description: "Pick a different employee.", variant: "destructive" }); return; }
     const what = assets.length === 1 ? `${assets[0].assetTag} — ${assets[0].name}` : `${assets.length} assets`;
-    if (!await confirmDialog(`Issue ${what} to ${person.name} (${person.employeeCode}, ${person.userType === "external" ? "External" : "Internal"})?\n\nA handover note will be created and the employee will be asked to acknowledge it.`, { title: "Issue asset", confirmText: "Issue" })) return;
+    const from = held.length ? `\n\nReassigned from: ${held.map(a => `${a.assetTag} — ${a.ownerName || "current holder"}`).join(", ")}. Their handover is closed (returned to store) first.` : "";
+    if (!await confirmDialog(`${verb} ${what} to ${person.name} (${person.employeeCode}, ${person.userType === "external" ? "External" : "Internal"})?${from}\n\nA handover note will be created and the employee will be asked to acknowledge it.`, { title: `${verb} asset`, confirmText: verb })) return;
     setBusy(true);
     try {
       const r: any = assets.length === 1
@@ -233,12 +239,12 @@ export function IssueDialog({ assets, onClose, onDone }: { assets: any[]; onClos
         : await apiFetch(`/assets/bulk-issue`, { method: "POST", body: JSON.stringify({ ...body, assetIds: assets.map(a => a.id) }) });
       invalidate();
       const nos = r.handoverNo ? [r.handoverNo] : (r.handovers || []).map((h: any) => h.handoverNo);
-      toast({ title: "Asset issued", description: `Handover ${nos.join(", ")}` });
+      toast({ title: held.length ? "Asset reassigned" : "Asset issued", description: `Handover ${nos.join(", ")}` });
       onDone?.(); onClose();
       const hs = await apiFetch<any[]>("/asset-handovers");
       const mine = hs.filter(h => nos.includes(h.handoverNo));
       if (mine.length && await confirmDialog("Print the handover note for signature now?", { title: "Handover note", confirmText: "Print" })) printHandoverNote(mine);
-    } catch (e: any) { toast({ title: "Could not issue", description: e.message, variant: "destructive" }); }
+    } catch (e: any) { toast({ title: `Could not ${verb.toLowerCase()}`, description: e.message, variant: "destructive" }); }
     finally { setBusy(false); }
   }
 
@@ -246,9 +252,11 @@ export function IssueDialog({ assets, onClose, onDone }: { assets: any[]; onClos
     <Dialog open onOpenChange={o => { if (!o && !busy) onClose(); }}>
       <DialogContent className="max-w-2xl max-h-[88vh] flex flex-col">
         <DialogHeader>
-          <DialogTitle>Issue {assets.length === 1 ? "asset" : `${assets.length} assets`}</DialogTitle>
+          <DialogTitle>{verb} {assets.length === 1 ? "asset" : `${assets.length} assets`}</DialogTitle>
           <DialogDescription>{assets.map(a => a.assetTag).join(", ")}</DialogDescription>
         </DialogHeader>
+        {held.length > 0 && <div className="rounded-md border border-amber-500/30 bg-amber-50 dark:bg-amber-400/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200" data-testid="reassign-note">
+          Currently with {[...new Set(held.map(a => a.ownerName || "an employee"))].join(", ")}. On {verb.toLowerCase()} the current handover is closed (returned to store) and a new one is created for the employee you pick.</div>}
         <div className="flex-1 overflow-y-auto pr-1 grid grid-cols-2 gap-x-4 gap-y-3">
           <div className="col-span-2"><Label className={field}>Employee *</Label><EmployeePicker value={person} onChange={setPerson} /></div>
           <div>
@@ -276,7 +284,7 @@ export function IssueDialog({ assets, onClose, onDone }: { assets: any[]; onClos
           <div className="col-span-2"><Label className={field}>Remarks</Label><Textarea rows={2} value={f.notes || ""} onChange={e => set("notes", e.target.value)} /></div>
         </div>
         <div className="flex justify-start gap-2 pt-3 border-t">
-          <Button onClick={submit} disabled={busy} className="gap-2">{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserPlus className="w-4 h-4" />}Issue</Button>
+          <Button onClick={submit} disabled={busy} className="gap-2">{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserPlus className="w-4 h-4" />}{verb}</Button>
           <Button variant="outline" onClick={onClose} disabled={busy}>Cancel</Button>
         </div>
       </DialogContent>

@@ -59,4 +59,39 @@ router.put("/agent-collection/exclusions/:userId", requireAuth, wrap(async (req,
   await logAudit({ entityType: "setting", entityId: userId, action: excluded ? "agent_exclude" : "agent_include", performedBy: by, summary: `${u.name} (${u.employee_code || "—"}) ${excluded ? "excluded from" : "back in"} optional device data — ${reason}` });
   return res.json({ ok: true });
 }));
+/* ── 2.23: agent settings (Admin › Settings › IT Assets & Agent) ── */
+const NUM: [string, string, number, number, number][] = [   // key, label, min, max, default
+  ["checkinMinutes", "Health report every (minutes)", 5, 240, 15], ["retentionDays", "Keep health history / usage for (days)", 30, 3650, 180], ["chatAutoCloseDays", "Close resolved support chats after (days)", 1, 30, 3],
+  ["t.diskFreePct", "Alert when free disk below (%)", 1, 50, 10], ["t.batteryHealthPct", "Alert when battery health below (%)", 10, 95, 60], ["t.patchDays", "Alert when no Windows update for (days)", 7, 180, 30],
+  ["t.rebootDays", "Alert when not restarted for (days)", 3, 90, 14], ["t.offlineDays", "Offline after no report for (days)", 1, 60, 7], ["t.idleDays", "Idle after no use for (days)", 3, 180, 14],
+];
+async function getSet(k: string) { const r = rowsOf(await db.execute(sql`SELECT value FROM settings WHERE key = ${k}`))[0]?.value; return typeof r === "string" ? (() => { try { return JSON.parse(r); } catch { return r; } })() : r; }
+async function readAgentSettings() {
+  const t = (await getSet("assetAgent.thresholds")) || {};
+  const out: any = { requireSigned: (await getSet("assetAgent.requireSigned")) === true, autoTicket: String((await getSet("assetAgent.autoTicket")) ?? "all") };
+  for (const [k, , , , d] of NUM) { const v = k.startsWith("t.") ? t[k.slice(2)] : await getSet(`assetAgent.${k}`); out[k] = Number(v) || d; }
+  return out;
+}
+router.get("/agent-settings", requireAuth, wrap(async (req, res) => {
+  if (!await canView(req)) return fail(res, 403, "No access");
+  const a = await getAccess(req);
+  return res.json({ values: await readAgentSettings(), fields: NUM.map(([key, label, min, max, def]) => ({ key, label, min, max, def })), canEdit: isSuperAdmin(a) });
+}));
+router.put("/agent-settings", requireAuth, wrap(async (req, res) => {
+  if (!isSuperAdmin(await getAccess(req))) return fail(res, 403, "Only the Super Admin can change agent settings");
+  const b = req.body || {}; const old = await readAgentSettings(); const nv: any = { ...old };
+  for (const [k, label, min, max] of NUM) if (b[k] !== undefined) { const n = Math.round(Number(b[k])); if (!Number.isFinite(n) || n < min || n > max) return fail(res, 400, `${label}: ${min}–${max}`); nv[k] = n; }
+  if (b.autoTicket !== undefined) { if (!["all", "critical", "off"].includes(b.autoTicket)) return fail(res, 400, "Auto tickets: all, critical or off"); nv.autoTicket = b.autoTicket; }
+  if (b.requireSigned !== undefined) nv.requireSigned = b.requireSigned === true;
+  const reason = String(b.reason || "").trim(); if (reason.length < 10) return fail(res, 400, "Give the reason (at least 10 characters) — it is kept in the history");
+  const put = (k: string, v: any) => db.execute(sql`INSERT INTO settings (key, value) VALUES (${k}, ${JSON.stringify(v)}::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
+  const t = (await getSet("assetAgent.thresholds")) || {};
+  for (const [k] of NUM) { if (k.startsWith("t.")) t[k.slice(2)] = nv[k]; else await put(`assetAgent.${k}`, nv[k]); }
+  await put("assetAgent.thresholds", t); await put("assetAgent.autoTicket", nv.autoTicket); await put("assetAgent.requireSigned", nv.requireSigned);
+  const by = await getPerformedBy(Number((req.session as any).userId));
+  const changes = Object.keys(nv).filter(k => String(nv[k]) !== String(old[k]));
+  for (const k of changes) await db.execute(sql`INSERT INTO agent_collection_history (item, old_value, new_value, reason, changed_by) VALUES (${"setting:" + k}, ${String(old[k])}, ${String(nv[k])}, ${reason}, ${by})`);
+  await logAudit({ entityType: "setting", entityId: 0, action: "agent_settings", performedBy: by, summary: `Agent settings: ${changes.map(k => `${k} ${old[k]} → ${nv[k]}`).join(", ") || "no change"} — ${reason}` });
+  return res.json({ ok: true, values: nv, changed: changes });
+}));
 export default router;
