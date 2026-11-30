@@ -2,6 +2,9 @@
  *  Add a new entry at the top whenever $AgentVersion in agent/ITHubAgent.ps1 changes. */
 export type AgentChange = { version: string; date: string; title: string; items: string[]; upgrade?: string };
 export const AGENT_CHANGES: AgentChange[] = [
+  { version: "1.3.0", date: "2026-11-30", title: "Sign-in activity",
+    items: ["Sign-ins and sign-outs (at the device, Remote Desktop, cached) and failed sign-in attempts with the reason, from the Windows Security log", "Screen lock / unlock when allowed by the administrator", "Collects only what the administrator allows (Data collection settings)"],
+    upgrade: "Automatic." },
   { version: "1.2.1", date: "2026-11-18", title: "Reports its own resource use",
     items: ["CPU time, peak memory and duration of each health report", "Memory and average CPU of the tray / usage monitor that stays running", "Shown under NIYTRI Agent on the device page"], upgrade: "Automatic" },
   { version: "1.2.0", date: "2026-11-09", title: "Signed requests and token rotation",

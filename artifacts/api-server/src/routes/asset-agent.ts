@@ -34,10 +34,11 @@ const wrap = (fn: (req: Request, res: Response) => Promise<any>) => async (req: 
 export type Thresholds = { diskFreePct: number; batteryHealthPct: number; patchDays: number; offlineDays: number; rebootDays: number; idleDays: number };
 const DEF_T: Thresholds = { diskFreePct: 10, batteryHealthPct: 60, patchDays: 30, offlineDays: 7, rebootDays: 14, idleDays: 14 };
 export async function agentSettings() {
+  const col = await (await import("../lib/agent-collection")).collection();
   const rows = await db.select().from(settingsTable).where(like(settingsTable.key, "assetAgent.%"));
   const g = (k: string) => { let v: any = rows.find(r => r.key === k)?.value; if (typeof v === "string") { try { v = JSON.parse(v); } catch { /* keep */ } } return v; };
   const t = { ...DEF_T, ...(g("assetAgent.thresholds") || {}) };
-  return { requireSigned: g("assetAgent.requireSigned") === true, checkinMinutes: Math.min(240, Math.max(5, Number(g("assetAgent.checkinMinutes")) || 15)), retentionDays: Math.max(30, Number(g("assetAgent.retentionDays")) || 180), trackApps: g("assetAgent.trackApps") !== false, thresholds: t as Thresholds };
+  return { requireSigned: g("assetAgent.requireSigned") === true, checkinMinutes: Math.min(240, Math.max(5, Number(g("assetAgent.checkinMinutes")) || 15)), retentionDays: Math.max(30, Number(g("assetAgent.retentionDays")) || 180), trackApps: col.apps && col.usage, collection: col, thresholds: t as Thresholds };
 }
 
 /* ── health rules → alerts + overall state ──────────────────────────────── */
@@ -277,8 +278,22 @@ publicAgentRouter.post("/agent/v1/checkin", wrap(async (req, res) => {
   if (h.agent && typeof h.agent === "object") { h.agent.lastError = h.agent.lastError ? String(h.agent.lastError).slice(0, 300) : null;
     const sf = h.agent.self; if (sf && typeof sf === "object") { const n = (v: any, max: number) => { const x = Number(v); return Number.isFinite(x) ? Math.min(max, Math.max(0, x)) : null; };
       h.agent.self = { runCpuSec: n(sf.runCpuSec, 3600), runMemMb: n(sf.runMemMb, 100000), runSec: n(sf.runSec, 3600), monitorMemMb: n(sf.monitorMemMb, 100000), monitorCpuPct: n(sf.monitorCpuPct, 100), monitorCount: n(sf.monitorCount, 50) }; } else delete h.agent.self; }
+  const col = st.collection;
+  if (!col.network) delete h.network;   // 2.21: not collected when switched off
   const user = s(h.user, 120);
   const ev = evaluate(h, ag.platform, st.thresholds, now);
+  // 2.21 (ITH-210): sign-in events — sign-in / sign-out / failed always; lock / unlock only when allowed
+  if (Array.isArray(req.body?.signIns)) {
+    const OK = ["Sign-in", "Sign-out", "Failed sign-in", ...(col.lockEvents ? ["Locked", "Unlocked"] : [])];
+    for (const e of req.body.signIns.slice(0, 500)) {
+      const rec = Number(e?.rec); const at = new Date(String(e?.at || "")); const kind = String(e?.event || "");
+      if (!Number.isFinite(rec) || isNaN(+at) || !OK.includes(kind) || Math.abs(Date.now() - +at) > 10 * 86400e3) continue;
+      await db.execute(sql`INSERT INTO asset_agent_signins (agent_id, record_id, at, event, user_name, how, source, reason) VALUES (${ag.id}, ${rec}, ${at.toISOString()}::timestamptz, ${kind}, ${s(e.user, 120)}, ${s(e.how, 40)}, ${s(e.source, 60)}, ${s(e.reason, 120)})
+        ON CONFLICT (agent_id, record_id) DO NOTHING`).catch(() => {});
+    }
+  }
+  { const [f] = rowsOf(await db.execute(sql`SELECT count(*)::int AS n, string_agg(DISTINCT coalesce(user_name, '?'), ', ') AS users FROM asset_agent_signins WHERE agent_id = ${ag.id} AND event = 'Failed sign-in' AND at > now() - interval '1 hour'`));
+    if (f?.n >= 10) ev.alerts.push({ kind: "failed-signins", severity: f.n >= 30 ? "Critical" : "Warning", message: `${f.n} failed sign-in attempts in the last hour (${String(f.users).slice(0, 80)}) — check for a forgotten password or an attack` } as any); }
   // serial changed (motherboard swap / re-image) → try to match again if unlinked
   let assetId = ag.asset_id;
   if (!assetId) { const m = await matchAsset(s(h.serial, 80) || ag.serial_number, s(h.hostname, 80) || ag.hostname); if (m.assetId) { assetId = m.assetId; await db.execute(sql`UPDATE asset_agents SET asset_id = ${assetId}, match_note = ${m.note} WHERE id = ${ag.id}`); } }
@@ -291,6 +306,7 @@ publicAgentRouter.post("/agent/v1/checkin", wrap(async (req, res) => {
   // daily usage: the device sends today's (and unsent earlier days') running totals; keep the larger numbers
   const usage = Array.isArray(req.body?.usage) ? req.body.usage.slice(0, 31) : [];
   const track = await trackingFor(ag.id, st.trackApps);   // per-employee rule set by an administrator
+  track.usage = track.usage && col.usage; track.apps = track.apps && col.apps && col.usage;   // 2.21: the global switches win
   for (const u of usage) {
     const day = s(u.day, 10); const un = s(u.user, 120);
     if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day) || !un) continue;
@@ -307,7 +323,7 @@ publicAgentRouter.post("/agent/v1/checkin", wrap(async (req, res) => {
                 FROM (SELECT jsonb_object_keys(asset_usage_daily.apps || EXCLUDED.apps) AS k) x)`);
   }
   // software inventory (once a day)
-  if (Array.isArray(req.body?.software)) {
+  if (col.software && Array.isArray(req.body?.software)) {
     const sw = req.body.software.slice(0, 3000).map((x: any) => ({ name: s(x.name, 200), version: s(x.version, 60) || "", publisher: s(x.publisher, 120), installDate: s(x.installDate, 20) })).filter((x: any) => x.name);
     await db.transaction(async tx => {
       await tx.execute(sql`DELETE FROM asset_software WHERE agent_id = ${ag.id}`);
@@ -331,7 +347,7 @@ publicAgentRouter.post("/agent/v1/checkin", wrap(async (req, res) => {
     newToken = crypto.randomBytes(32).toString("hex");
     await db.execute(sql`UPDATE asset_agents SET token_next_hash = ${sha(newToken)} WHERE id = ${ag.id}`);
   }
-  res.json({ ok: true, state, newToken, checkinMinutes: st.checkinMinutes, trackApps: track.apps, trackUsage: track.usage, sendSoftware: swDue && !Array.isArray(req.body?.software),
+  res.json({ ok: true, state, newToken, checkinMinutes: st.checkinMinutes, trackApps: track.apps, trackUsage: track.usage, sendSoftware: col.software && swDue && !Array.isArray(req.body?.software), collectLocks: col.lockEvents,
     latestVersion: latest?.version || null, agentSha256: latest?.sha256 || null, serverUrl: agentServerUrl() });
 }));
 
@@ -498,6 +514,7 @@ router.get("/asset-agents/coverage", requireAuth, wrap(async (req, res) => {
 }));
 /* ITH-102 — all devices as one Excel report: device, employee, location, health, compliance, security and access. */
 router.get("/asset-agents/report.xlsx", requireAuth, wrap(async (req, res) => {
+  const st0 = await agentSettings();
   const acc = await getAccess(req); if (!acc || !(acc.isAdmin || can(acc, "asset_registry", "read"))) return fail(res, 403, "No access to device reports");
   const XLSX = await import("xlsx");
   const all = String(req.query.all || "") === "1";
@@ -513,7 +530,7 @@ router.get("/asset-agents/report.xlsx", requireAuth, wrap(async (req, res) => {
     const minDisk = (h.disks || []).filter((x: any) => Number(x.sizeGb) >= 1).reduce((m: number | null, x: any) => (m === null || x.freePct < m ? x.freePct : m), null);
     return {
       "Device": g.hostname, "Asset tag": g.assetTag || "Not linked", "Asset status": g.assetStatus || "", "Employee": g.employee || "", "Employee code": g.employeeCode || "", "Email": g.email || "",
-      "Department": g.department || g.assetDept || "", "Designation": g.designation || "", "Location": g.assetLocation || "", "Signed-in user": g.last_user || "", "Last IP": g.last_ip || "",
+      "Department": g.department || g.assetDept || "", "Designation": g.designation || "", "Location": g.assetLocation || "", "Signed-in user": g.last_user || "", "Last IP": st0.collection.network ? g.last_ip || "" : "(not shown)",
       "Type": g.platform || "", "Maker": g.manufacturer || "", "Model": g.model || "", "Serial number": g.serial_number || "",
       "Windows": g.os_name || "", "Build": os.build ? `${os.build}${os.ubr ? "." + os.ubr : ""}` : g.os_version || "", "Activation": os.activation?.status || "Not reported",
       "Agent version": g.agent_version || "Not reported", "Agent status": g.status, "Enrolled": d(g.enrolled_at), "Last report": d(g.last_seen_at), "Last online signal": d(g.last_pulse_at),
@@ -563,6 +580,8 @@ router.get("/asset-agents", requireAuth, wrap(async (_req, res) => {
   const off = st.thresholds.offlineDays * 86_400_000;
   for (const r of rows) if (r.status === "Active" && (!r.lastSeenAt || Date.now() - new Date(r.lastSeenAt).getTime() > off)) r.healthState = "Offline";
   const act = rows.filter(r => r.status === "Active");
+  { const col = st.collection; const exc = await (await import("../lib/agent-collection")).excludedUserIds();   // 2.21: hide what is switched off / excluded
+    for (const r of rows as any[]) { if (!col.network) delete r.lastIp; if (!col.usage || exc.has(Number(r.ownerId || r.keyUserId))) { r.active7d = null; r.lastActiveDay = null; r.lastActiveAt = null; } } }
   res.json({ agents: rows, summary: { total: act.length, healthy: act.filter(r => r.healthState === "Healthy").length, warning: act.filter(r => r.healthState === "Warning").length, critical: act.filter(r => r.healthState === "Critical").length,
     offline: act.filter(r => r.healthState === "Offline").length, unlinked: act.filter(r => !r.assetId).length, servers: act.filter(r => r.platform === "Server").length }, settings: st });
 }));
@@ -603,8 +622,15 @@ export async function healthOf(ag: any, opt: { usage?: boolean } = {}) {
       (SELECT status FROM itsm_incidents i WHERE i.id = asset_agent_alerts.incident_id) AS "ticketStatus"
     FROM asset_agent_alerts WHERE agent_id = ${ag.id} ORDER BY closed_at IS NULL DESC, opened_at DESC LIMIT 30`));
   const software = rowsOf(await db.execute(sql`SELECT name, version, publisher, install_date AS "installDate" FROM asset_software WHERE agent_id = ${ag.id} ORDER BY name`));
-  const showUsage = !!opt.usage;
-  return { agent: ag, trend, usage: showUsage ? usage : [], apps: showUsage ? apps : [], users: showUsage ? users : [], usageHidden: !showUsage, alerts, software, settings: { trackApps: st.trackApps, thresholds: st.thresholds }, agentLatest: agentRelease()?.version || null };
+  // 2.21: switched-off items and excluded employees are not shown (the data stays in the database)
+  const col = st.collection; const excluded = (await trackingFor(ag.id, true)).level === "excluded";
+  const showUsage = !!opt.usage && col.usage && !excluded;
+  if (!col.network) { if (ag.latest && typeof ag.latest === "object") { ag.latest = { ...ag.latest }; delete ag.latest.network; } delete ag.lastIp; }
+  const signIns = rowsOf(await db.execute(sql`SELECT at, event, user_name AS "user", how, source, reason FROM asset_agent_signins WHERE agent_id = ${ag.id} AND at > now() - interval '30 days'
+      ${col.lockEvents ? sql`` : sql`AND event NOT IN ('Locked', 'Unlocked')`} ORDER BY at DESC LIMIT 200`));
+  const [fs7] = rowsOf(await db.execute(sql`SELECT count(*)::int AS n FROM asset_agent_signins WHERE agent_id = ${ag.id} AND event = 'Failed sign-in' AND at > now() - interval '7 days'`));
+  return { agent: ag, trend, usage: showUsage ? usage : [], apps: showUsage && col.apps ? apps : [], users: showUsage ? users : [], usageHidden: !showUsage, alerts, software: col.software ? software : [], softwareHidden: !col.software,
+    signIns, failedSignIns7d: fs7?.n || 0, collection: col, excludedEmployee: excluded, settings: { trackApps: st.trackApps, thresholds: st.thresholds }, agentLatest: agentRelease()?.version || null };
 }
 
 /** Link a device to an employee and a register asset (existing, or registered from what the device reports) and,

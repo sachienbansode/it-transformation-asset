@@ -31,6 +31,7 @@ const range = (req: Request) => {
 
 /** Daily usage: one row per computer, Windows user and day. */
 router.get("/asset-agents/data/usage", requireAuth, wrap(async (req, res) => {
+  { const col = await (await import("../lib/agent-collection")).collection(); if (!col.usage) return res.json({ from: null, to: null, rows: [], hidden: "Active / idle time is switched off in Data collection" }); }   // 2.21: switched off → not shown
   if (!await isSuper(req)) return fail(res, 403, "Usage data is available to Super Admin only");
   const { from, to } = range(req); const q = like(req.query.q);
   const rows = rowsOf(await db.execute(sql`SELECT g.id AS "agentId", g.hostname, s.asset_tag AS "assetTag", e.id AS "employeeId", e.employee_code AS "employeeCode", e.name AS "employee", e.department,
@@ -45,6 +46,7 @@ router.get("/asset-agents/data/usage", requireAuth, wrap(async (req, res) => {
 
 /** Applications: active minutes per application, with how many people / computers used it. Optional employee / device filter. */
 router.get("/asset-agents/data/apps", requireAuth, wrap(async (req, res) => {
+  { const col = await (await import("../lib/agent-collection")).collection(); if (!col.usage || !col.apps) return res.json({ from: null, to: null, totalActive: 0, rows: [], hidden: "Applications used is switched off in Data collection" }); }   // 2.21: switched off → not shown
   if (!await isSuper(req)) return fail(res, 403, "Usage data is available to Super Admin only");
   const { from, to } = range(req); const q = like(req.query.q); const app = like(req.query.app);
   const rows = rowsOf(await db.execute(sql`SELECT x.k AS app, sum(x.v::int)::int AS mins, count(DISTINCT u.user_name)::int AS users, count(DISTINCT u.agent_id)::int AS devices, count(DISTINCT u.day)::int AS days,
@@ -75,11 +77,13 @@ router.get("/asset-agents/data/inventory", requireAuth, wrap(async (req, res) =>
       g.latest->'patches'->>'lastInstalled' AS "lastPatch", g.latest->>'uptimeHours' AS "uptimeHours", coalesce(t.level, 'standard') AS tracking
     ${FROM} WHERE (${q}::text IS NULL OR lower(concat_ws(' ', g.hostname, g.serial_number, g.model, g.os_name, s.asset_tag, e.name, e.employee_code, e.email, g.last_user, g.last_ip)) LIKE ${q})
     ORDER BY g.status = 'Active' DESC, g.hostname LIMIT 3000`));
+  if (!(await (await import("../lib/agent-collection")).collection()).network) for (const r of rows as any[]) delete r.ip;   // 2.21
   res.json({ rows });
 }));
 
 /** Installed software across the fleet: which computers have it. */
 router.get("/asset-agents/data/software", requireAuth, wrap(async (req, res) => {
+  { const col = await (await import("../lib/agent-collection")).collection(); if (!col.software) return res.json({ rows: [], hidden: "Installed software is switched off in Data collection" }); }   // 2.21: switched off → not shown
   if (!await isIT(req)) return fail(res, 403, "No access to device data");
   const q = like(req.query.q); const who = like(req.query.who);
   const rows = rowsOf(await db.execute(sql`SELECT w.name, w.version, w.publisher, count(DISTINCT w.agent_id)::int AS devices,
@@ -112,8 +116,10 @@ router.put("/asset-agents/tracking/:userId", requireAuth, wrap(async (req, res) 
   if (level === "standard") await db.execute(sql`DELETE FROM agent_tracking_rules WHERE user_id = ${userId}`);
   else await db.execute(sql`INSERT INTO agent_tracking_rules (user_id, level, reason, set_by) VALUES (${userId}, ${level}, ${reason}, ${by})
     ON CONFLICT (user_id) DO UPDATE SET level = EXCLUDED.level, reason = EXCLUDED.reason, set_by = EXCLUDED.set_by, set_at = now()`);
+  // 2.21: every change is kept in the data-collection history
+  await db.execute(sql`INSERT INTO agent_collection_history (item, user_id, old_value, new_value, reason, changed_by) VALUES ('exclusion', ${userId}, ${old?.level || "standard"}, ${level}, ${reason}, ${by})`).catch(() => {});
   let purged = 0;
-  if (req.body?.purge && (level === "excluded" || level === "usage")) {
+  if (false && req.body?.purge && (level === "excluded" || level === "usage")) {   // 2.21: collected data is always kept in the database (only hidden)
     const ids = sql`(SELECT g.id FROM asset_agents g LEFT JOIN assets s ON s.id = g.asset_id WHERE ${EMP} = ${userId})`;
     purged = rowsOf(level === "excluded"
       ? await db.execute(sql`DELETE FROM asset_usage_daily WHERE agent_id IN ${ids} RETURNING 1`)

@@ -114,6 +114,7 @@ router.get("/device-policy/report", requireAuth, wrap(async (req, res) => {
 
 /* ── software & licences ── */
 router.get("/software/apps", requireAuth, wrap(async (req, res) => {
+  { const col = await (await import("../lib/agent-collection")).collection(); if (!col.software) return res.json({ rows: [], total: 0, counts: {}, hidden: "Installed software is switched off in Data collection" }); }   // 2.21: switched off → not shown
   if (!await canView(req)) return fail(res, 403, "No access");
   const q = qs(req.query.q).trim().toLowerCase(); const st = qs(req.query.status); const page = Math.max(1, Number(qs(req.query.page)) || 1); const size = 10;
   const apps = rowsOf(await db.execute(sql`SELECT x.name, max(x.publisher) AS publisher, count(DISTINCT x.agent_id)::int AS devices, string_agg(DISTINCT x.version, ', ') AS versions
@@ -127,6 +128,7 @@ router.get("/software/apps", requireAuth, wrap(async (req, res) => {
   res.json({ rows: list.slice((page - 1) * size, page * size), total: list.length, counts });
 }));
 router.get("/software/apps/devices", requireAuth, wrap(async (req, res) => {
+  { const col = await (await import("../lib/agent-collection")).collection(); if (!col.software) return res.json([]); }   // 2.21: switched off → not shown
   if (!await canView(req)) return fail(res, 403, "No access");
   const name = qs(req.query.name);
   res.json(rowsOf(await db.execute(sql`SELECT g.id, g.hostname, s.asset_tag AS "assetTag", e.name AS employee, e.employee_code AS "employeeCode", x.version, x.install_date AS "installDate"

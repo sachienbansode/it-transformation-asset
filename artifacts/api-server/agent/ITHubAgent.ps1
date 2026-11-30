@@ -9,7 +9,7 @@
 #>
 param([switch]$Collect, [switch]$UsageMonitor, [switch]$Pulse, [switch]$Once)
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '1.2.1'
+$AgentVersion = '1.3.0'
 $Root = Join-Path $env:ProgramData 'ITHubAgent'
 $UsageDir = Join-Path $Root 'usage'
 $ConfigFile = Join-Path $Root 'config.json'      # readable by users (URL, settings)
@@ -326,6 +326,27 @@ if (Test-Path $UsageDir) {
   }
 }
 $body = [ordered]@{ agentVersion = $AgentVersion; health = $health; usage = $usage }
+# ---- 1.3.0 (ITH-210): sign-in events from the Windows Security log — logon, logoff, failed logon (always), screen lock / unlock (if allowed)
+$evtFile = Join-Path $Root 'signin-state.json'
+$lastRec = [int64]0; $st0 = Try-Get { Get-Content $evtFile -Raw | ConvertFrom-Json }; if ($st0 -and $st0.last) { $lastRec = [int64]$st0.last }
+$ids = @(4624, 4634, 4647, 4625); if ($cfg.collectLocks -ne $false) { $ids += 4800, 4801 }
+$evs = Try-Get { Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = $ids; StartTime = (Get-Date).AddDays(-3) } -MaxEvents 3000 -ErrorAction Stop } @()
+$signIns = @(); $maxRec = $lastRec
+foreach ($e in @($evs | Where-Object { $_.RecordId -gt $lastRec } | Sort-Object RecordId)) {
+  if ($e.RecordId -gt $maxRec) { $maxRec = $e.RecordId }
+  $x = Try-Get { [xml]$e.ToXml() }; if (-not $x) { continue }
+  $d = @{}; foreach ($n in $x.Event.EventData.Data) { $d[$n.Name] = [string]$n.'#text' }
+  $u = $d['TargetUserName']; $dom = $d['TargetDomainName']; $lt = $d['LogonType']
+  if (-not $u -or $u -match '\$$' -or $u -match '^(SYSTEM|LOCAL SERVICE|NETWORK SERVICE|ANONYMOUS LOGON|DWM-\d+|UMFD-\d+|-)$') { continue }
+  $kind = switch ($e.Id) { 4624 { 'Sign-in' } 4634 { 'Sign-out' } 4647 { 'Sign-out' } 4625 { 'Failed sign-in' } 4800 { 'Locked' } 4801 { 'Unlocked' } }
+  if (($e.Id -in @(4624, 4634)) -and ($lt -notin @('2', '7', '10', '11'))) { continue }   # people at the device or by Remote Desktop only
+  $how = switch ($lt) { '2' { 'At the device' } '7' { 'Unlock' } '10' { 'Remote Desktop' } '11' { 'Cached (offline)' } '3' { 'Network' } default { if ($lt) { "Type $lt" } else { $null } } }
+  $why = $null; if ($e.Id -eq 4625) { $why = switch ($d['SubStatus']) { '0xc000006a' { 'Wrong password' } '0xc0000064' { 'Unknown user name' } '0xc0000234' { 'Account locked' } '0xc0000072' { 'Account disabled' } '0xc000006f' { 'Outside allowed hours' } '0xc0000071' { 'Password expired' } '0xc0000193' { 'Account expired' } '0xc0000224' { 'Password must change' } default { $d['FailureReason'] } } }
+  $src = $d['IpAddress']; if ($src -in @('-', '127.0.0.1', '::1')) { $src = $null }
+  $signIns += [ordered]@{ rec = $e.RecordId; at = $e.TimeCreated.ToUniversalTime().ToString('o'); event = $kind; user = if ($dom -and $dom -ne '-') { "$dom\$u" } else { $u }; how = $how; source = $src; reason = $why }
+  if ($signIns.Count -ge 500) { break }
+}
+$body.signIns = $signIns
 if ($cfg.sendSoftware -ne $false -and (-not $cfg.softwareAt -or ((Get-Date) - [datetime]$cfg.softwareAt).TotalHours -gt 23)) {
   $sw = foreach ($k in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*') {
     Try-Get { Get-ItemProperty $k | Where-Object { $_.DisplayName -and -not $_.SystemComponent } | ForEach-Object { [pscustomobject]@{ name = $_.DisplayName; version = $_.DisplayVersion; publisher = $_.Publisher; installDate = $_.InstallDate } } } @()
@@ -338,6 +359,8 @@ try {
   $cu = "$($cfg.url)/api/agent/v1/checkin"
   $r = Invoke-RestMethod -Method Post -Uri $cu -Headers (Sign-Headers $token 'POST' $cu $bytes) -ContentType 'application/json; charset=utf-8' -Body $bytes -TimeoutSec 60 -UseBasicParsing
   if ($body.software) { $cfg | Add-Member -NotePropertyName softwareAt -NotePropertyValue (Get-Date).ToString('o') -Force }
+  if ($maxRec -gt $lastRec) { (@{ last = $maxRec } | ConvertTo-Json) | Set-Content $evtFile -Encoding UTF8 }
+  $cfg | Add-Member -NotePropertyName collectLocks -NotePropertyValue ($r.collectLocks -ne $false) -Force
   $cfg | Add-Member -NotePropertyName trackApps -NotePropertyValue ([bool]$r.trackApps) -Force
   $cfg | Add-Member -NotePropertyName trackUsage -NotePropertyValue ($r.trackUsage -ne $false) -Force
   $cfg | Add-Member -NotePropertyName lastCheckin -NotePropertyValue (Get-Date).ToString('o') -Force

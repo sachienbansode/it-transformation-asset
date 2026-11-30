@@ -1,4 +1,11 @@
 {
+ "2.21": [
+  "IT Assets › Data Collection: the administrator chooses what the NIYTRI agent collects and IT Hub shows — always collected: device health, sign-in / sign-out, failed sign-ins; optional: active / idle time, applications used, installed software, network details, screen lock / unlock",
+  "Switching an item off stops collecting it and hides what was already collected (kept in the database, shown again when switched on); reason required; full change history; Super Admin only",
+  "Exclusion list: chosen employees get only the mandatory data collected; their optional data already collected is not shown",
+  "Agent 1.3.0: sign-in activity from the Windows Security log (sign-in / sign-out, failed attempts with reason and remote address, lock / unlock); shown on each device; 10+ failed sign-ins in an hour raise a health alert",
+  "Deleting collected usage data from the tracking rules is turned off — collected data is always kept"
+ ],
  "2.20": [
   "Admin › Settings › Modules: switch IT – Drishti, Performance, IT Assets, ITSM, Chats, Audit & Compliance and Policies on / off. Off = not in the menu, menu search or pages, and its API closed — for everyone, Super Admin included; data kept; reason required; audited",
   "Policies switched off also lifts the overdue-policy access lock",
