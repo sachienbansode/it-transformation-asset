@@ -87,7 +87,7 @@ function canMove(from: string, to: string) {
 /* ─── Model (single source of truth for the UI) ──────────────────────────── */
 
 router.get("/asset-lifecycle/model", requireAuth, (_req, res) => {
-  res.json({ states: ASSET_STATES, transitions: LIFECYCLE, actions: ACTION_LABEL, disposalMethods: DISPOSAL_METHODS, conditions: CONDITIONS, allocationTypes: ALLOCATION_TYPES, handoverIssues: HANDOVER_ISSUES });
+  res.json({ reassignReasons: REASSIGN_REASONS, states: ASSET_STATES, transitions: LIFECYCLE, actions: ACTION_LABEL, disposalMethods: DISPOSAL_METHODS, conditions: CONDITIONS, allocationTypes: ALLOCATION_TYPES, handoverIssues: HANDOVER_ISSUES });
 });
 
 /* ─── QR scan lookup ─────────────────────────────────────────────────────── */
@@ -161,6 +161,15 @@ async function issueOne(tx: any, assetId: number, emp: Employee, h: any, who: { 
   return { ...al, handoverNo, assetTag: asset.assetTag };
 }
 
+/** 2.25 — why an asset moves from one employee to another (required on Reassign, kept in the asset trail and both handovers) */
+export const REASSIGN_REASONS = ["Employee left / exit", "Role or department change", "Transfer to another location", "Replacement / upgrade for holder", "Shared or pool device rotation", "Wrongly issued — correction", "Other"];
+function reassignReasonOf(b: any): string {
+  const r = s(b?.reassignReason), d = s(b?.reassignDetails);
+  if (!r || !REASSIGN_REASONS.includes(r)) throw new Error(`Reason for reassignment is required (${REASSIGN_REASONS.join(", ")})`);
+  if (!d || d.length < 10) throw new Error("Describe the reason for reassignment (at least 10 characters)");
+  return `${r} — ${d}`;
+}
+
 /** Issue an asset to an employee from another module (e.g. Device Health). Same rules and handover as Issue;
  *  when reassign is true an asset held by someone else is returned to store first. */
 export async function issueOrReassign(tx: any, assetId: number, emp: Employee, h: any, who: { performedBy: string; name: string }, reassign: boolean, via: string) {
@@ -171,12 +180,15 @@ export async function issueOrReassign(tx: any, assetId: number, emp: Employee, h
   if (held) {
     const from = `${asset.ownerName || "—"}${asset.ownerEmployeeCode ? ` (${asset.ownerEmployeeCode})` : ""}`;
     if (!reassign) throw new Error(`${asset.assetTag} is with ${from}. Tick "move it from the current holder" to reassign it.`);
+    const why = s(h.reassignText) || `Reassigned via ${via}`;
     const [al] = await tx.select().from(assetAllocationsTable).where(and(eq(assetAllocationsTable.assetId, asset.id), eq(assetAllocationsTable.status, "Active")));
-    if (al) await tx.update(assetAllocationsTable).set({ status: "Returned", endDate: today(), returnCondition: s(h.condition) || "Good", returnRemarks: `Reassigned to ${emp.employeeCode} via ${via}`, receivedBy: who.name, returnedAt: new Date() }).where(eq(assetAllocationsTable.id, al.id));
-    await tx.insert(assetTransactionsTable).values({ assetId: asset.id, action: "Returned", oldStatus: asset.status, newStatus: "In Stock", userName: who.performedBy, notes: `${al?.handoverNo ?? ""} · from ${from} · reassigned via ${via}`,
-      changes: [{ field: "holder", label: "Holder", from, to: "IT store (reassignment)" }] });
+    if (al) await tx.update(assetAllocationsTable).set({ status: "Returned", endDate: today(), returnCondition: s(h.condition) || "Good", returnRemarks: `Reassigned to ${emp.userName} (${emp.employeeCode}) · ${why}`, receivedBy: who.name, returnedAt: new Date() }).where(eq(assetAllocationsTable.id, al.id));
+    await tx.insert(assetTransactionsTable).values({ assetId: asset.id, action: "Reassigned", oldStatus: asset.status, newStatus: "In Stock", userName: who.performedBy, comment: `Reason: ${why}`,
+      notes: `${al?.handoverNo ?? ""} closed · from ${from} · to ${emp.userName} (${emp.employeeCode}) · reassigned via ${via}`,
+      changes: [{ field: "holder", label: "Holder", from, to: `${emp.userName} (${emp.employeeCode}) — via IT store` }] });
     await tx.update(assetsTable).set({ status: "In Stock", ownerId: null, ownerName: null, ownerEmail: null, ownerEmployeeCode: null }).where(eq(assetsTable.id, asset.id));
-    const r = await issueOne(tx, asset.id, emp, h, who); return { action: "Reassigned", from, ...r };
+    const r = await issueOne(tx, asset.id, emp, { ...h, notes: [`Reassigned from ${from}${al?.handoverNo ? ` (${al.handoverNo})` : ""}. Reason: ${why}`, s(h.notes)].filter(Boolean).join("\n") }, who);
+    return { action: "Reassigned", from, previousHandoverNo: al?.handoverNo ?? null, reason: why, ...r };
   }
   const r = await issueOne(tx, asset.id, emp, h, who); return { action: "Issued", ...r };
 }
@@ -215,8 +227,9 @@ router.post("/assets/:id/issue", requireAuth, async (req, res) => {
     const emp = await readEmployee(req.body);
     if (typeof emp === "string") return fail(res, 400, emp);
     const who = await actor(req);
+    if (req.body?.reassign === true) req.body.reassignText = reassignReasonOf(req.body);
     const result: any = await db.transaction(tx => req.body?.reassign === true ? issueOrReassign(tx, Number(req.params.id), emp, req.body, who, true, "Reassign") : issueOne(tx, Number(req.params.id), emp, req.body, who));
-    await safeLog({ entityType: "asset", entityId: Number(req.params.id), action: result.action === "Reassigned" ? "reassign" : "issue", performedBy: who.performedBy, summary: `${result.action === "Reassigned" ? `Reassigned (from ${result.from})` : "Issued"} ${result.assetTag} to ${emp.userName} (${result.handoverNo})`, newValues: result, context: buildContext(req, "Asset Lifecycle") });
+    await safeLog({ entityType: "asset", entityId: Number(req.params.id), action: result.action === "Reassigned" ? "reassign" : "issue", performedBy: who.performedBy, summary: `${result.action === "Reassigned" ? `Reassigned (from ${result.from})` : "Issued"} ${result.assetTag} to ${emp.userName} (${result.handoverNo})${result.reason ? ` · reason: ${result.reason}` : ""}`, newValues: result, context: buildContext(req, "Asset Lifecycle") });
     res.status(201).json(result);
   } catch (e) { fail(res, 400, e instanceof Error ? e.message : String(e)); }
 });
@@ -228,8 +241,9 @@ router.post("/assets/bulk-issue", requireAuth, async (req, res) => {
     const emp = await readEmployee(req.body);
     if (typeof emp === "string") return fail(res, 400, emp);
     const who = await actor(req);
+    if (req.body?.reassign === true) req.body.reassignText = reassignReasonOf(req.body);
     const results: any[] = await db.transaction(async tx => { const out = []; for (const id of ids) out.push(req.body?.reassign === true ? await issueOrReassign(tx, id, emp, req.body, who, true, "Reassign") : await issueOne(tx, id, emp, req.body, who)); return out; });
-    await safeLog({ entityType: "asset", action: "bulk_issue", performedBy: who.performedBy, summary: `Issued ${results.length} assets to ${emp.userName}`, newValues: results.map(r => r.handoverNo), context: buildContext(req, "Asset Lifecycle") });
+    await safeLog({ entityType: "asset", action: "bulk_issue", performedBy: who.performedBy, summary: `${req.body?.reassign === true ? "Issued / reassigned" : "Issued"} ${results.length} assets to ${emp.userName}${req.body?.reassignText ? ` · reason: ${req.body.reassignText}` : ""}`, newValues: results.map(r => r.handoverNo), context: buildContext(req, "Asset Lifecycle") });
     res.status(201).json({ count: results.length, handovers: results });
   } catch (e) { fail(res, 400, e instanceof Error ? e.message : String(e)); }
 });

@@ -1,4 +1,9 @@
 {
+  "2.25": [
+    "Reassign now needs a reason: pick one (Employee left / exit, Role or department change, Transfer to another location, Replacement / upgrade, Shared device rotation, Wrongly issued — correction, Other) and describe it (at least 10 characters).",
+    "Asset history shows a 'Reassigned' entry with the reason, from-holder → to-holder and the closed handover number; the new handover's Issued entry carries the same reason.",
+    "The old handover is closed with the reason in its return remarks; the new handover notes 'Reassigned from …'. Audit log records the reason. Export of asset history includes it."
+  ],
   "2.24": [
     "Reassign an issued asset straight to another employee: the current handover is closed (returned to store) and a new handover is created, in one step.",
     "Reassign from the asset's lifecycle actions, from the new row icon in the Asset Registry, or by ticking assets under “With employees” in Issue / reassign (several at once).",

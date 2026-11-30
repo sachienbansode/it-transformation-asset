@@ -28,6 +28,7 @@ export type LifecycleModel = {
   disposalMethods: string[];
   conditions: string[];
   allocationTypes: string[];
+  reassignReasons?: string[];
 };
 
 export function useLifecycleModel() {
@@ -226,11 +227,14 @@ export function IssueDialog({ assets, onClose, onDone }: { assets: any[]; onClos
       department: f.department || deptLabel(person.department) || null, location: f.location,
       allocationType: f.allocationType, expectedReturnDate: temp ? f.expectedReturnDate : null, condition: f.condition,
       accessories: f.accessories, startDate: f.startDate, notes: f.notes, reassign: held.length > 0,
+      ...(held.length ? { reassignReason: f.reassignReason, reassignDetails: (f.reassignDetails || "").trim() } : {}),
     };
+    if (held.length && !f.reassignReason) { toast({ title: "Select the reason for reassignment", variant: "destructive" }); return; }
+    if (held.length && (f.reassignDetails || "").trim().length < 10) { toast({ title: "Describe the reason for reassignment", description: "At least 10 characters — it is kept in the asset trail.", variant: "destructive" }); return; }
     const same = held.filter(a => person && (a.ownerEmployeeCode || "").toLowerCase() === (person.employeeCode || "").toLowerCase());
     if (same.length) { toast({ title: `${same.map(a => a.assetTag).join(", ")} already with ${person.name}`, description: "Pick a different employee.", variant: "destructive" }); return; }
     const what = assets.length === 1 ? `${assets[0].assetTag} — ${assets[0].name}` : `${assets.length} assets`;
-    const from = held.length ? `\n\nReassigned from: ${held.map(a => `${a.assetTag} — ${a.ownerName || "current holder"}`).join(", ")}. Their handover is closed (returned to store) first.` : "";
+    const from = held.length ? `\n\nReassigned from: ${held.map(a => `${a.assetTag} — ${a.ownerName || "current holder"}`).join(", ")}. Their handover is closed (returned to store) first.\n\nReason: ${f.reassignReason} — ${(f.reassignDetails || "").trim()}` : "";
     if (!await confirmDialog(`${verb} ${what} to ${person.name} (${person.employeeCode}, ${person.userType === "external" ? "External" : "Internal"})?${from}\n\nA handover note will be created and the employee will be asked to acknowledge it.`, { title: `${verb} asset`, confirmText: verb })) return;
     setBusy(true);
     try {
@@ -258,6 +262,14 @@ export function IssueDialog({ assets, onClose, onDone }: { assets: any[]; onClos
         {held.length > 0 && <div className="rounded-md border border-amber-500/30 bg-amber-50 dark:bg-amber-400/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200" data-testid="reassign-note">
           Currently with {[...new Set(held.map(a => a.ownerName || "an employee"))].join(", ")}. On {verb.toLowerCase()} the current handover is closed (returned to store) and a new one is created for the employee you pick.</div>}
         <div className="flex-1 overflow-y-auto pr-1 grid grid-cols-2 gap-x-4 gap-y-3">
+          {held.length > 0 && <>
+            <div><Label className={field}>Reason for reassignment *</Label>
+              <Select value={f.reassignReason || ""} onValueChange={v => set("reassignReason", v)}>
+                <SelectTrigger data-testid="reassign-reason"><SelectValue placeholder="Select reason" /></SelectTrigger>
+                <SelectContent>{(model?.reassignReasons || []).map(r => <SelectItem key={r} value={r}>{r}</SelectItem>)}</SelectContent>
+              </Select></div>
+            <div><Label className={field}>Details *</Label><Input value={f.reassignDetails || ""} onChange={e => set("reassignDetails", e.target.value)} placeholder="e.g. Moved to Delhi branch, laptop handed to replacement" data-testid="reassign-details" /></div>
+          </>}
           <div className="col-span-2"><Label className={field}>Employee *</Label><EmployeePicker value={person} onChange={setPerson} /></div>
           <div>
             <Label className={field}>Department</Label>
@@ -582,7 +594,7 @@ function catOf(t: any): Cat {
   if (a === "Acknowledged") return "ack";
   if (a.startsWith("Audit")) return "audit";
   if (a === "Contract" || a === "License") return "coverage";
-  if (a === "Issued" || a === "Returned" || a === "Returned to Store" || (Array.isArray(t.changes) && t.changes.some((c: any) => c.field === "holder" || c.field === "location"))) return "movement";
+  if (a === "Issued" || a === "Returned" || a === "Reassigned" || a === "Returned to Store" || (Array.isArray(t.changes) && t.changes.some((c: any) => c.field === "holder" || c.field === "location"))) return "movement";
   if (a === "Registered" || a === "Imported" || a === "Updated") return "edit";
   return "status";
 }
