@@ -293,3 +293,8 @@
   /* cards and paddings a little tighter */
   main .p-4 { padding: .85rem; }
 }
+
+/* 2.26 (ITH-216) — while a section is saved as PDF: one column, A4-friendly width */
+[data-pdfing] { max-width: 1000px !important; width: 1000px !important; }
+[data-pdfing][data-testid="ticket-view"], [data-pdfing] [data-testid="ticket-view"] { columns: 1 !important; }
+[data-pdfing] .xl\:grid-cols-\[minmax\(0\2c 1fr\)_minmax\(0\2c 520px\)\] { grid-template-columns: minmax(0, 1fr) !important; }

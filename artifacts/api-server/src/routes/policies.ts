@@ -27,6 +27,12 @@ const wrap = (fn: (req: Request, res: Response) => Promise<any>) => async (req: 
 const uid = (req: Request) => (req.session as any)?.userId as number | undefined;
 /** ITH-124 — Policy Register is its own module: role permission "policies" (read = see register / reports, write = create, edit, publish). Super Admin always. */
 async function admin(req: Request, level: "read" | "write" = "write") { const a = await getAccess(req); return !!a && can(a, "policies", level); }
+/** 2.27 (ITH-219) — only the Super Admin and the Policy Owner role (full rights on the Policy Register) may download policy PDFs */
+async function canDownloadPdf(req: Request) {
+  const a = await getAccess(req); if (!a) return false; if (a.isAdmin) return true;
+  const r = rowsOf(await db.execute(sql`SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = ${uid(req)!} AND r.name = 'Policy Owner' LIMIT 1`));
+  return r.length > 0;
+}
 async function superAdmin(req: Request) { const a = await getAccess(req); return !!a?.isAdmin; }
 const NO_ACCESS = "Your role does not include the Policy Register (ask an administrator: Roles & Permissions › Policy Register)";
 
@@ -493,6 +499,10 @@ router.get("/policies/:id/log", requireAuth, wrap(async (req, res) => {
 
 /* ── ITH-124 read-only PDF for the in-app viewer (no download link anywhere; every opening is logged) ── */
 router.get("/policies/:id/document", requireAuth, wrap(async (req, res) => {
+  // 2.26 (ITH-218): only the in-app viewer may fetch the PDF — opening the address directly (to save it) is refused
+  const download = req.query.download === "1";
+  if (download && !await canDownloadPdf(req)) return fail(res, 403, "Only the Super Admin and the Policy Owner role can download policy PDFs");
+  if (!download && (req.get("X-Policy-Viewer") !== "1" || req.get("Sec-Fetch-Dest") === "document")) return fail(res, 403, "Policy documents can only be read inside IT Hub (My Policies) — they cannot be downloaded");
   const me = uid(req)!; const p = await getPolicy(req.params.id); if (!p) return fail(res, 404, "Policy not found");
   const manager = await admin(req, "read"); let docId: number | null = null; let version: number | null = null;
   if (req.query.draft === "1") { if (!manager) return fail(res, 403, NO_ACCESS); docId = p.document_id; }
@@ -513,8 +523,115 @@ router.get("/policies/:id/document", requireAuth, wrap(async (req, res) => {
   }
   await db.execute(sql`INSERT INTO policy_document_views (policy_id, version, document_id, user_id, ip) VALUES (${p.id}, ${version}, ${d.id}, ${me}, ${req.ip || null})`).catch(() => {});
   res.setHeader("Content-Type", "application/pdf"); res.setHeader("Cache-Control", "no-store, private"); res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("Content-Disposition", `inline; filename="${String(d.file_name).replace(/[^\w. -]/g, "_")}"`);
+  if (download) {
+    const by = await getPerformedBy(me).catch(() => "User");
+    await logAudit({ entityType: "policy", entityId: p.id, action: "download_pdf", performedBy: by, summary: `Downloaded the PDF of ${p.code} (${version ? `version ${version}` : "working copy"}): ${d.file_name}` }).catch(() => {});
+    const fname = `${p.code}_${version ? `v${version}` : "draft"}_${String(d.file_name).replace(/[^\w. -]/g, "_")}`.replace(/(\.pdf)?$/i, ".pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${fname}"`);
+    return res.send(Buffer.isBuffer(d.data) ? d.data : Buffer.from(d.data));
+  }
+  if (await canDownloadPdf(req)) res.setHeader("X-Can-Download", "1");
+  res.setHeader("Content-Disposition", "inline"); res.setHeader("Content-Security-Policy", "sandbox"); res.setHeader("X-Robots-Tag", "noindex");
   res.send(Buffer.isBuffer(d.data) ? d.data : Buffer.from(d.data));
+}));
+
+/* ═══ 2.27 (ITH-220) supporting files ═══════════════════════════════════════
+ * Any number of supporting files on a policy (types / size set by the Super Admin). Anyone who can see the policy
+ * (its audience while published, anyone who accepted a version, Policy Register users) can download them; every
+ * download, upload and removal is in the audit log. Removed files are hidden, not deleted. */
+const SF_DEF = { types: ["pdf", "docx", "doc", "xlsx", "xls", "csv", "pptx", "ppt", "txt", "png", "jpg", "jpeg", "zip", "msg"], maxMB: 20, maxFiles: 10 };
+export async function supportingFileSettings() {
+  const { BLOCKED, cleanExt } = await import("../lib/upload-policy");
+  const r = rowsOf(await db.execute(sql`SELECT value FROM settings WHERE key = 'policies.supportingFiles'`).catch(() => ({ rows: [] })));
+  let v: any = r[0]?.value; if (typeof v === "string") { try { v = JSON.parse(v); } catch { v = {}; } }
+  const types = (Array.isArray(v?.types) && v.types.length ? v.types : SF_DEF.types).map(cleanExt).filter((t: string) => t && !BLOCKED.includes(t));
+  const serverMax = Number(process.env.UPLOAD_MAX_MB || 25);
+  return { types: [...new Set<string>(types)], maxMB: Math.min(Number(v?.maxMB) > 0 ? Number(v.maxMB) : SF_DEF.maxMB, serverMax), maxFiles: Number(v?.maxFiles) > 0 ? Math.min(50, Number(v.maxFiles)) : SF_DEF.maxFiles, serverMaxMB: serverMax, blocked: BLOCKED };
+}
+export async function checkSupportingFile(name: string, size: number) {
+  const c = await supportingFileSettings(); const ext = (String(name).match(/\.([^.]+)$/)?.[1] || "").toLowerCase();
+  if (!ext || !c.types.includes(ext)) return `.${ext || "?"} files are not allowed as supporting files. Allowed: ${c.types.map(t => "." + t).join(", ")} (Policy Register › Supporting file settings)`;
+  if (size > c.maxMB * 1048576) return `Supporting files can be up to ${c.maxMB} MB`;
+  return null;
+}
+async function canSeePolicy(req: Request, p: any) {
+  if (await admin(req, "read")) return true; const me = uid(req)!;
+  if (p.status === "Published" && (await policiesFor(me)).some(x => x.id === p.id)) return true;
+  return rowsOf(await db.execute(sql`SELECT 1 FROM policy_acceptances WHERE policy_id = ${p.id} AND user_id = ${me} LIMIT 1`)).length > 0;
+}
+export const filesOf = async (policyId: number) => rowsOf(await db.execute(sql`SELECT id, file_name AS "name", description, size_bytes AS "size", content_type AS "type", sha256, uploaded_by AS "by", uploaded_at AS "at"
+  FROM policy_files WHERE policy_id = ${policyId} AND removed_at IS NULL ORDER BY uploaded_at, id`)).map((f: any) => ({ ...f, by: String(f.by || "").replace(/ <.*>$/, "") }));
+
+router.get("/policy-file-settings", requireAuth, wrap(async (req, res) => {
+  if (!await admin(req, "read")) return fail(res, 403, NO_ACCESS);
+  res.json({ ...(await supportingFileSettings()), canEdit: await superAdmin(req) });
+}));
+router.put("/policy-file-settings", requireAuth, wrap(async (req, res) => {
+  if (!await superAdmin(req)) return fail(res, 403, "Only the Super Admin can change the supporting file settings");
+  const { BLOCKED, cleanExt } = await import("../lib/upload-policy");
+  const cur = await supportingFileSettings();
+  const raw = Array.isArray(req.body?.types) ? req.body.types : String(req.body?.types || "").split(/[,;\s]+/);
+  const asked = [...new Set<string>(raw.map(cleanExt).filter(Boolean))];
+  const bad = asked.filter(t => BLOCKED.includes(t)); if (bad.length) return fail(res, 400, `These types can never be allowed (programs / scripts / web pages): ${bad.map(t => "." + t).join(", ")}`);
+  if (!asked.length) return fail(res, 400, "Allow at least one file type");
+  const maxMB = Math.round(Number(req.body?.maxMB ?? cur.maxMB)); if (!(maxMB >= 1 && maxMB <= cur.serverMaxMB)) return fail(res, 400, `Size limit must be 1–${cur.serverMaxMB} MB (the server's limit)`);
+  const maxFiles = Math.round(Number(req.body?.maxFiles ?? cur.maxFiles)); if (!(maxFiles >= 1 && maxFiles <= 50)) return fail(res, 400, "Files per policy must be 1–50");
+  const next = { types: asked, maxMB, maxFiles };
+  await db.execute(sql`INSERT INTO settings (key, value) VALUES ('policies.supportingFiles', ${JSON.stringify(next)}::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
+  const by = await getPerformedBy(uid(req)).catch(() => "Admin");
+  const added = asked.filter(t => !cur.types.includes(t)), removed = cur.types.filter(t => !asked.includes(t));
+  if (!added.length && !removed.length && maxMB === cur.maxMB && maxFiles === cur.maxFiles) return res.json({ ok: true, unchanged: true, ...(await supportingFileSettings()) });
+  await logAudit({ entityType: "policy_settings", entityId: 0, action: "update", performedBy: by, summary: `Supporting files: ${[added.length ? `allowed ${added.map(t => "." + t).join(", ")}` : "", removed.length ? `no longer allowed ${removed.map(t => "." + t).join(", ")}` : "", maxMB !== cur.maxMB ? `size ${cur.maxMB} → ${maxMB} MB` : "", maxFiles !== cur.maxFiles ? `files per policy ${cur.maxFiles} → ${maxFiles}` : ""].filter(Boolean).join("; ") || "no change"}` }).catch(() => {});
+  res.json({ ok: true, ...(await supportingFileSettings()) });
+}));
+router.get("/policies/:id/files", requireAuth, wrap(async (req, res) => {
+  const p = await getPolicy(req.params.id); if (!p) return fail(res, 404, "Policy not found");
+  if (!await canSeePolicy(req, p)) return fail(res, 403, "This policy is not available to you");
+  res.json(await filesOf(p.id));
+}));
+router.post("/policies/:id/files", requireAuth, wrap(async (req, res) => {
+  const by = await adminGuard(req, res); if (!by) return;
+  const p = await getPolicy(req.params.id); if (!p) return fail(res, 404, "Policy not found");
+  if (p.status === "Retired") return fail(res, 400, "The policy is retired");
+  const cfg = await supportingFileSettings();
+  if ((await filesOf(p.id)).length >= cfg.maxFiles) return fail(res, 400, `A policy can have up to ${cfg.maxFiles} supporting files`);
+  const { readObject, deleteObject } = await import("./storage");
+  const objectPath = String(req.body?.objectPath || "");
+  let f: { buffer: Buffer; name: string | null; contentType: string };
+  try { f = await readObject(objectPath); } catch { return fail(res, 400, "The uploaded file was not found — upload it again"); }
+  const name = String(req.body?.fileName || f.name || "file").replace(/[\\/]/g, "_").slice(0, 200);
+  const bad = await checkSupportingFile(name, f.buffer.length); if (bad) { await deleteObject(objectPath).catch(() => false); return fail(res, 400, bad); }
+  const desc = String(req.body?.description || "").trim().slice(0, 300) || null;
+  const { fileStore, keyOf, FOLDERS, safeName, stamp, putObject } = await import("../lib/file-store");
+  const cloud = await fileStore().catch(() => null); let key: string | null = null;
+  if (cloud) { key = keyOf(cloud, FOLDERS.policies, p.code, "supporting", `${p.code}_${stamp()}_${safeName(name)}`); try { await putObject(cloud, key, f.buffer); } catch (e: any) { return fail(res, 502, `Could not save the file to cloud storage: ${e.message}`); } }
+  const [row] = rowsOf(await db.execute(sql`INSERT INTO policy_files (policy_id, file_name, description, size_bytes, content_type, sha256, data, object_key, store_cfg, uploaded_by)
+    VALUES (${p.id}, ${name}, ${desc}, ${f.buffer.length}, ${f.contentType || null}, ${crypto.createHash("sha256").update(f.buffer).digest("hex")}, ${cloud ? null : f.buffer}, ${key}, ${cloud ? JSON.stringify(cloud) : null}::jsonb, ${by}) RETURNING id`));
+  await deleteObject(objectPath).catch(() => false);
+  audit(p.id, "add_file", by, `${p.code}: supporting file added — ${name}${desc ? ` (${desc})` : ""}`);
+  res.status(201).json({ ok: true, id: row.id, files: await filesOf(p.id) });
+}));
+router.post("/policies/:id/files/:fileId/remove", requireAuth, wrap(async (req, res) => {
+  const by = await adminGuard(req, res); if (!by) return;
+  const p = await getPolicy(req.params.id); if (!p) return fail(res, 404, "Policy not found");
+  const reason = String(req.body?.reason || req.query.reason || "").trim(); if (reason.length < 5) return fail(res, 400, "Give a reason for removing the file");
+  const [f] = rowsOf(await db.execute(sql`UPDATE policy_files SET removed_at = now(), removed_by = ${by}, removed_reason = ${reason} WHERE id = ${Number(req.params.fileId)} AND policy_id = ${p.id} AND removed_at IS NULL RETURNING file_name`));
+  if (!f) return fail(res, 404, "File not found");
+  audit(p.id, "remove_file", by, `${p.code}: supporting file removed — ${f.file_name}. Reason: ${reason}`);
+  res.json({ ok: true, files: await filesOf(p.id) });
+}));
+router.get("/policies/:id/files/:fileId/download", requireAuth, wrap(async (req, res) => {
+  const p = await getPolicy(req.params.id); if (!p) return fail(res, 404, "Policy not found");
+  if (!await canSeePolicy(req, p)) return fail(res, 403, "This policy is not available to you");
+  const [f] = rowsOf(await db.execute(sql`SELECT id, file_name, content_type, data, object_key, store_cfg FROM policy_files WHERE id = ${Number(req.params.fileId)} AND policy_id = ${p.id} AND removed_at IS NULL`));
+  if (!f) return fail(res, 404, "File not found");
+  let buf: Buffer = f.data;
+  if (!buf && f.object_key) { const { getObject } = await import("../lib/file-store"); try { buf = await getObject(typeof f.store_cfg === "string" ? JSON.parse(f.store_cfg) : f.store_cfg, f.object_key); } catch (e: any) { return fail(res, 502, `Could not read the file from cloud storage: ${e.message}`); } }
+  const by = await getPerformedBy(uid(req)!).catch(() => "User");
+  void logAudit({ entityType: "policy", entityId: p.id, action: "download_file", performedBy: by, summary: `Downloaded supporting file of ${p.code}: ${f.file_name}` }).catch(() => {});
+  res.setHeader("Content-Type", "application/octet-stream"); res.setHeader("X-Content-Type-Options", "nosniff"); res.setHeader("Cache-Control", "no-store, private"); res.setHeader("Content-Security-Policy", "sandbox");
+  res.setHeader("Content-Disposition", `attachment; filename="${String(f.file_name).replace(/[^\w. ()-]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(f.file_name)}`);
+  res.send(Buffer.isBuffer(buf) ? buf : Buffer.from(buf));
 }));
 
 /** People picker for "Selected employees" (searchable, one by one). */

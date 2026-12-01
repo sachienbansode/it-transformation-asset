@@ -11,7 +11,7 @@ import { sql } from "drizzle-orm";
 const rowsOf = (r: any) => (r.rows ?? r) as any[];
 type Sev = "Warning" | "Critical";
 type Res = { ok: boolean | null; detail: string };   // ok null = not reported by this computer
-export type PolicyRule = { key: string; label: string; group: string; severity: Sev; on: boolean; value?: number | string; unit?: string; covered?: boolean; hint: string; check: (h: any, v: any) => Res };
+export type PolicyRule = { key: string; label: string; group: string; severity: Sev; on: boolean; value?: number | string; unit?: string; covered?: boolean; enforceable?: boolean; enforce?: boolean; hint: string; check: (h: any, v: any) => Res };
 
 const has = (v: any) => v !== undefined && v !== null;
 export const POLICY_RULES: PolicyRule[] = [
@@ -47,7 +47,7 @@ export const POLICY_RULES: PolicyRule[] = [
     check: h => { const u = h?.access?.uac; if (!has(u)) return { ok: null, detail: "not reported" }; return { ok: !!u, detail: u ? "UAC on" : "UAC off" }; } },
   { key: "smb1_off", label: "SMB1 (old file sharing) off", group: "Security", severity: "Warning", on: true, hint: "IT will switch off SMB1.",
     check: h => { const s = h?.access?.smb1; if (!has(s)) return { ok: null, detail: "not reported" }; return { ok: !s, detail: s ? "SMB1 on" : "SMB1 off" }; } },
-  { key: "screen_lock", label: "Screen locks after at most", group: "Ports & access", severity: "Warning", on: true, value: 15, unit: "minutes", hint: "IT will set the screen to lock when you are away.",
+  { key: "screen_lock", label: "Screen locks after at most", group: "Ports & access", severity: "Warning", on: true, value: 10, unit: "minutes", enforceable: true, enforce: true, hint: "Windows locks the screen after this many minutes without use — the NIYTRI agent sets it on every computer (needs agent 1.4.0; works from the next restart).",
     check: (h, v) => { const s = h?.access?.screenLockSecs; if (h?.access === undefined) return { ok: null, detail: "not reported" }; if (!s) return { ok: false, detail: "no screen-lock policy" }; return { ok: s <= Number(v) * 60, detail: `locks after ${Math.round(s / 60)} min` }; } },
   { key: "autorun_off", label: "Autorun for USB / CD off", group: "Ports & access", severity: "Warning", on: true, hint: "IT will switch off autorun.",
     check: h => { const a = h?.access?.autorunOff; if (!has(a)) return { ok: null, detail: "not reported" }; return { ok: !!a, detail: a ? "autorun off" : "autorun on" }; } },
@@ -64,8 +64,18 @@ export async function activePolicy() {
   if (!p) return null;
   const saved = typeof p.rules === "string" ? JSON.parse(p.rules) : (p.rules || {});
   const { agentRelease } = await import("../routes/asset-agent");
-  const rules = POLICY_RULES.map(r => { const s = saved[r.key] || {}; return { ...r, on: s.on ?? r.on, severity: (s.severity || r.severity) as Sev, value: r.key === "agent_current" ? (agentRelease()?.version || null) : (s.value ?? r.value) }; });
+  const rules = POLICY_RULES.map(r => { const s = saved[r.key] || {}; return { ...r, on: s.on ?? r.on, severity: (s.severity || r.severity) as Sev, value: r.key === "agent_current" ? (agentRelease()?.version || null) : (s.value ?? r.value), ...(r.enforceable ? { enforce: s.enforce ?? r.enforce ?? false } : {}) }; });
   return { id: p.id, name: p.name, description: p.description, appliesTo: p.applies_to, version: p.version, updatedBy: p.updated_by, updatedAt: p.updated_at, rules };
+}
+
+/** 2.26 (ITH-215) — settings the agent applies on the device itself (sent with every check-in) */
+export async function enforcement(platform?: string | null) {
+  const p = await activePolicy(); if (!p) return {};
+  if (p.appliesTo !== "All" && platform && platform !== "Workstation") return {};
+  const out: Record<string, number> = {};
+  const sl = p.rules.find(r => r.key === "screen_lock");
+  if (sl?.on && (sl as any).enforce && Number(sl.value) >= 1) out.screenLockSecs = Math.min(9999, Math.round(Number(sl.value))) * 60;
+  return out;
 }
 
 /** Evaluate a device report against the policy. */

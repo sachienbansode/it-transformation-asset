@@ -9,7 +9,7 @@
 #>
 param([switch]$Collect, [switch]$UsageMonitor, [switch]$Pulse, [switch]$Once)
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '1.3.0'
+$AgentVersion = '1.4.0'
 $Root = Join-Path $env:ProgramData 'ITHubAgent'
 $UsageDir = Join-Path $Root 'usage'
 $ConfigFile = Join-Path $Root 'config.json'      # readable by users (URL, settings)
@@ -367,6 +367,17 @@ try {
   ($cfg | ConvertTo-Json) | Set-Content $ConfigFile -Encoding UTF8
   Log "Check-in OK: $($r.state)"
   if ($r.newToken) { Save-NewToken ([string]$r.newToken) }
+  # 1.4.0 (ITH-215) device policy settings applied by the agent (runs as SYSTEM): lock the screen after inactivity
+  if ($r.enforce -and $r.enforce.screenLockSecs) {
+    try {
+      $want = [int]$r.enforce.screenLockSecs; $pk = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+      $cur = Try-Get { (Get-ItemProperty $pk -ErrorAction Stop).InactivityTimeoutSecs }
+      if ($want -ge 60 -and $want -le 599940 -and $cur -ne $want) {
+        New-ItemProperty -Path $pk -Name InactivityTimeoutSecs -Value $want -PropertyType DWord -Force | Out-Null
+        Log "Screen lock set to $([math]::Round($want / 60)) min (was $cur) - applies from the next restart"
+      }
+    } catch { Log "Screen lock not set: $($_.Exception.Message)" }
+  }
   # tray / usage monitor closed by the user (e.g. Task Manager): start it again for signed-in users
   $mon = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*ITHubAgent.ps1*-UsageMonitor*' })
   if (-not $mon.Count -and @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe'").Count) { Start-ScheduledTask -TaskName 'IT Hub Agent Usage' -ErrorAction SilentlyContinue; Log 'Usage monitor was not running - restarted' }

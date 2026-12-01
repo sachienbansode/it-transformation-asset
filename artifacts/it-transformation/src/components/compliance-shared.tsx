@@ -121,7 +121,10 @@ export async function uploadFile(file: File) {
   if (file.size > p.maxMB * 1024 * 1024) throw new Error(`File too large — maximum ${p.maxMB} MB`);
   const { uploadURL, objectPath } = await apiFetch<{ uploadURL: string; objectPath: string }>("/storage/uploads/request-url", { method: "POST", body: JSON.stringify({ name: file.name, size: file.size, contentType: file.type || "application/octet-stream" }) });
   const r = await fetch(uploadURL, { method: "PUT", headers: { "Content-Type": file.type || "application/octet-stream" }, body: file, credentials: "include" });
-  if (!r.ok) throw new Error("Upload to storage failed");
+  if (!r.ok) {   // 2.26: say why (a 413 comes from the web server's upload limit, not from IT Hub)
+    const why = r.status === 413 ? `the web server refused a ${(file.size / 1048576).toFixed(1)} MB file (upload limit on the server — IT: raise nginx client_max_body_size)` : (await r.json().catch(() => ({} as any))).error || `HTTP ${r.status}`;
+    throw new Error(`Upload failed: ${why}`);
+  }
   return { objectPath, fileName: file.name, fileSize: file.size, contentType: file.type || "application/octet-stream" };
 }
 

@@ -18,6 +18,7 @@ import { AssetHealthPanel, HealthBadge, ago, hm } from "@/components/asset-healt
 import { StartChatDialog, ChatThread, ChatStatus } from "@/components/device-chat";
 import { MessageSquare, Activity, AlertTriangle, CheckCircle2, WifiOff, Link2, Search, KeyRound, Download, Copy, Trash2, Server, Laptop, Loader2, RefreshCw, Maximize2, FileDown, ArrowLeft, Power } from "lucide-react";
 import { exportElementPdf } from "@/lib/export-pdf";
+import { PdfButton, pdfName } from "@/components/pdf-button";
 import { useBrand } from "@/lib/brand";
 
 /* IT Assets › Device Agents — devices running the IT Hub agent: health, last report, usage; enrolment codes and installers. */
@@ -82,12 +83,12 @@ export default function AssetAgents() {
   </>);
   const search = useSearch(); const fullId = Number(new URLSearchParams(search).get("device")) || 0;
   const fullView = fullId ? agents.find(a => a.id === fullId) : null;
-  const pdfRef = useRef<HTMLDivElement>(null); const [pdfBusy, setPdfBusy] = useState(false);
+  const pdfRef = useRef<HTMLDivElement>(null); const listPdfRef = useRef<HTMLDivElement>(null); const [pdfBusy, setPdfBusy] = useState(false);
   async function downloadPdf(v: any) {
     if (!pdfRef.current) return; setPdfBusy(true);
     try {
       await new Promise(r => setTimeout(r, 1200));   // let the expanded lists and history load
-      await exportElementPdf(pdfRef.current, { fileName: `${v.hostname}${v.assetTag ? "_" + v.assetTag : ""}_device_report.pdf`, title: `${v.hostname}${v.assetTag ? " · " + v.assetTag : ""}`,
+      await exportElementPdf(pdfRef.current, { fileName: pdfName(`${v.hostname}${v.assetTag ? "_" + v.assetTag : ""}_health_report`), title: `${v.hostname}${v.assetTag ? " · " + v.assetTag : ""}`,
         subtitle: [v.model, v.serialNumber && `SN ${v.serialNumber}`].filter(Boolean).join(" · "), footer: `${brand.companyOrApp} · ${user?.name || ""}` });
     } catch (e: any) { toast({ title: "PDF failed", description: e.message, variant: "destructive" }); } finally { setPdfBusy(false); }
   }
@@ -114,13 +115,14 @@ export default function AssetAgents() {
     </div>
   );
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 bg-background" ref={listPdfRef}>
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
           <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2"><img src={`${import.meta.env.BASE_URL}niytri-agent.png`} alt="" className="w-7 h-7 rounded-md" />Device Health</h1>
           <p className="text-sm text-muted-foreground">Live health and daily usage reported by the IT Hub agent on laptops, desktops and servers. Devices are matched to the register by serial number.</p>
         </div>
         <div className="flex gap-2 flex-wrap">
+          <PdfButton target={listPdfRef} name="Device_Health_report" title="Device Health report" label="Health report (PDF)" />
           <Button variant="outline" size="sm" className="gap-1.5" onClick={() => downloadReport().catch(e => toast({ title: "Download failed", description: e.message, variant: "destructive" }))}><Download className="w-4 h-4" />Device report (Excel)</Button>
           <Button variant="outline" size="sm" className="gap-1.5" onClick={exportCsv}><Download className="w-4 h-4" />Export CSV</Button>
           <Button variant="outline" size="sm" className="gap-1.5" onClick={() => navigate("/asset-agents/data")}><Search className="w-4 h-4" />Device data</Button>

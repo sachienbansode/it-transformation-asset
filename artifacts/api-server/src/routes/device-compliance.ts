@@ -42,7 +42,10 @@ router.put("/device-policy", requireAuth, wrap(async (req, res) => {
     let value: any = r.key === "agent_current" ? undefined : inp.value === undefined ? cur.value : inp.value;
     if (typeof r.value === "number" && value !== undefined) { value = Number(value); if (!Number.isFinite(value) || value < 0 || value > 100000) return fail(res, 400, `${r.label}: enter a valid number`); }
     if (typeof r.value === "string" && value !== undefined) value = String(value).slice(0, 500);
-    next[r.key] = { on, severity, ...(value !== undefined ? { value } : {}) };
+    const enforce = r.enforceable ? (inp.enforce === undefined ? !!(cur as any).enforce : !!inp.enforce) : undefined;
+    if (r.key === "screen_lock" && enforce && (Number(value) < 1 || Number(value) > 9999)) return fail(res, 400, "Screen lock: enter 1 to 9999 minutes");
+    next[r.key] = { on, severity, ...(value !== undefined ? { value } : {}), ...(enforce !== undefined ? { enforce } : {}) };
+    if (enforce !== undefined && enforce !== !!(cur as any).enforce) changes.push(`${r.label}: applied by agent ${(cur as any).enforce ? "on" : "off"} → ${enforce ? "on" : "off"}`);
     if (on !== cur.on) changes.push(`${r.label}: ${cur.on ? "on" : "off"} → ${on ? "on" : "off"}`);
     if (severity !== cur.severity) changes.push(`${r.label}: ${cur.severity} → ${severity}`);
     if (value !== undefined && String(value) !== String(cur.value ?? "")) changes.push(`${r.label}: ${cur.value} → ${value}`);

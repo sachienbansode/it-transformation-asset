@@ -1,5 +1,6 @@
-import React, { useState, useMemo } from "react";
+import React, { useRef, useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { PdfButton } from "@/components/pdf-button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -173,7 +174,7 @@ export default function ItsmIncidents() {
   const [filterCategory, setFilterCategory] = useState("");
   const [page, setPage] = useState(1);
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [viewModal, setViewModal] = useState<any>(null);
+  const [viewModal, setViewModal] = useState<any>(null); const viewPdfRef = useRef<HTMLDivElement>(null);
   const [editingItem, setEditingItem] = useState<any>(null);
   const [formData, setFormData] = useState<any>({});
 
@@ -441,13 +442,13 @@ export default function ItsmIncidents() {
       <Dialog open={!!viewModal} onOpenChange={() => setViewModal(null)}>
         <DialogContent data-fullpage="" className="left-0 top-0 translate-x-0 translate-y-0 w-full max-w-none h-[100dvh] max-h-[100dvh] rounded-none border-0 overflow-y-auto p-4 sm:p-8 block data-[state=open]:slide-in-from-left-0 data-[state=open]:slide-in-from-top-0">
           <DialogHeader className="mx-auto w-full max-w-[1500px]">
-            <DialogTitle className="flex items-center gap-3">
+            <DialogTitle className="flex items-center gap-3 w-full">
               <TicketNo no={viewModal?.ticketNo || ""} />
-              <StatusBadge value={viewModal?.status || ""} />
+              <StatusBadge value={viewModal?.status || ""} /><span className="ml-auto mr-8">{viewModal && <PdfButton target={viewPdfRef} name={`Incident_${viewModal.ticketNo || viewModal.id}`} title={`Incident ${viewModal.ticketNo || ""} — ${viewModal.title || ""}`} subtitle={`Status: ${viewModal.status || "—"}${viewModal.priority ? " · Priority: " + viewModal.priority : ""}`} wait={800} />}</span>
             </DialogTitle>
           </DialogHeader>
           {viewModal && (
-            <div className="mx-auto max-w-[1500px] columns-1 xl:columns-2 gap-8 [&>*]:break-inside-avoid [&>*]:mb-4" data-testid="ticket-view">
+            <div ref={viewPdfRef} className="bg-background mx-auto max-w-[1500px] columns-1 xl:columns-2 gap-8 [&>*]:break-inside-avoid [&>*]:mb-4" data-testid="ticket-view">
               <h3 className="font-semibold text-base">{viewModal.title}</h3>
               <p className="text-sm text-muted-foreground leading-relaxed">{viewModal.description || "No description provided"}</p>
               <EnvAppsView env={viewModal.environment} apps={viewModal.affectedApps} />

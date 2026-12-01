@@ -348,6 +348,7 @@ publicAgentRouter.post("/agent/v1/checkin", wrap(async (req, res) => {
     await db.execute(sql`UPDATE asset_agents SET token_next_hash = ${sha(newToken)} WHERE id = ${ag.id}`);
   }
   res.json({ ok: true, state, newToken, checkinMinutes: st.checkinMinutes, trackApps: track.apps, trackUsage: track.usage, sendSoftware: col.software && swDue && !Array.isArray(req.body?.software), collectLocks: col.lockEvents,
+    enforce: await import("../lib/compliance").then(m => m.enforcement(ag.platform)).catch(() => ({})),
     latestVersion: latest?.version || null, agentSha256: latest?.sha256 || null, serverUrl: agentServerUrl() });
 }));
 

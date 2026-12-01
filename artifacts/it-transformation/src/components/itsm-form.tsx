@@ -4,6 +4,7 @@ import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/compone
 import { useToast } from "@/hooks/use-toast";
 import { apiFetch } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { PdfButton } from "@/components/pdf-button";
 import { Paperclip, X, Loader2, CheckCircle2, AlertTriangle, FileText, Image as ImageIcon, File } from "lucide-react";
 
 /* 2.03 (ITH-172) — one responsive shell for every ITSM ticket form (incident, service request, problem, change):
@@ -20,23 +21,25 @@ export function TicketDialog({ open, onOpenChange, kind, title, subtitle, status
   open: boolean; onOpenChange: (v: boolean) => void; kind: TicketKind; title: string; subtitle?: React.ReactNode; status?: string | null;
   footer: React.ReactNode; children: React.ReactNode; wide?: boolean; side?: React.ReactNode;
 }) {
-  const a = ACCENT[kind];
+  const a = ACCENT[kind]; const pdfRef = useRef<HTMLDivElement>(null);
+  const saved = !/^new\b|^raise\b|^log\b|^create\b/i.test(title);   // 2.26: PDF for saved tickets
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent data-fullpage="" data-testid={`ticket-dialog-${kind}`}
         className={cn("p-0 gap-0 flex flex-col overflow-hidden left-0 top-0 translate-x-0 translate-y-0 w-full max-w-none h-[100dvh] max-h-[100dvh] rounded-none border-0 data-[state=open]:slide-in-from-left-0 data-[state=open]:slide-in-from-top-0", wide && "")}>
         <div className={cn("h-1 w-full bg-gradient-to-r shrink-0", a.bar)} />
-        <div className="shrink-0 border-b px-4 sm:px-6 py-3.5 pr-12 mx-auto w-full max-w-[1500px]">
+        <div className="relative shrink-0 border-b px-4 sm:px-6 py-3.5 pr-36 mx-auto w-full max-w-[1500px]">
           <div className="flex flex-wrap items-center gap-2">
             <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", a.chip)}>{a.label}</span>
             {status && <span className="rounded-full border px-2 py-0.5 text-[11px] text-muted-foreground">{status}</span>}
           </div>
+          {saved && <div className="absolute right-12 top-4"><PdfButton target={pdfRef} name={`${a.label}_${title.split(/\s+[—·-]\s+/)[0]}`} title={`${a.label} — ${title}`} subtitle={status ? `Status: ${status}` : undefined} wait={600} /></div>}
           <DialogTitle className="mt-1.5 text-[17px] leading-snug">{title}</DialogTitle>
           {subtitle ? <DialogDescription className="mt-0.5 text-xs">{subtitle}</DialogDescription> : <DialogDescription className="sr-only">{title}</DialogDescription>}
         </div>
         <div className="flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6 py-4">
           {/* 2.18: full page — form on the left, workflow / trail / approvals on the right (stacked on phones) */}
-          <div className={cn("mx-auto max-w-[1500px]", side ? "grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(0,520px)] gap-6" : "max-w-5xl")}>
+          <div ref={pdfRef} className={cn("mx-auto max-w-[1500px] bg-background", side ? "grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(0,520px)] gap-6" : "max-w-5xl")}>
             <div className="space-y-5 min-w-0">{children}</div>
             {side && <aside className="space-y-4 min-w-0 xl:sticky xl:top-0 xl:self-start" data-testid="ticket-side">{side}</aside>}
           </div>

@@ -90,7 +90,8 @@ router.post("/storage/uploads/request-url", async (req: Request, res: Response) 
   }
 
   {
-    const bad = await checkUpload(parsed.data.name, parsed.data.size);
+    // 2.27: policy supporting files have their own allowed types (Policy Register › Supporting file settings)
+    const bad = req.body?.purpose === "policy-support" ? await import("./policies").then(m => m.checkSupportingFile(parsed.data.name, parsed.data.size)) : await checkUpload(parsed.data.name, parsed.data.size);
     if (bad) { res.status(400).json({ error: bad }); return; }
   }
 

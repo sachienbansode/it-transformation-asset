@@ -16,9 +16,10 @@ import { confirmDialog, reasonDialog } from "@/components/confirm-dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { SearchMulti, EmployeePicker } from "@/components/search-select";
 import { PolicyPdfViewer } from "@/components/policy-pdf-viewer";
+import { PolicySupportingFiles, SupportingFileSettings } from "@/components/policy-files";
 import { uploadFile } from "@/components/compliance-shared";
 import { useAuth } from "@/contexts/auth-context";
-import { FileText, Eye, Mail } from "lucide-react";
+import { FileText, Eye, Mail , Paperclip } from "lucide-react";
 import { Plus, Send, BellRing, Users, Download, History, Archive, Edit, Loader2, MoreHorizontal, PauseCircle, PlayCircle, Undo2, Copy, Trash2, ArchiveRestore, RotateCcw } from "lucide-react";
 
 /* Policies & Consent › Policy Register (ITH-124: own menu, role permission "policies") — — write, publish (versioned) and track acceptance of policies, notices and consents. */
@@ -61,16 +62,18 @@ export default function AdminPolicies() {
   // ITH-124: active policies first view (latest version), newest change on top (server sorts by last update)
   const stOf: Record<string, (p: any) => boolean> = { active: p => p.status === "Published", draft: p => p.status === "Draft", inactive: p => p.status === "Inactive", retired: p => p.status === "Retired", all: () => true };
   const visible = list.filter(stOf[show]);
-  const [tplOpen, setTplOpen] = useState(false);
+  const [tplOpen, setTplOpen] = useState(false); const [pfOpen, setPfOpen] = useState(false);
   const count = (k: string) => list.filter(stOf[k]).length;
   return (
     <div className="space-y-5">
+      {pfOpen && <SupportingFileSettings onClose={() => setPfOpen(false)} />}
       <PolicyEmailTemplates open={tplOpen} onClose={() => setTplOpen(false)} canEdit={canWrite} />
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div><h1 className="text-2xl font-bold tracking-tight">Policy Register</h1>
           <p className="text-sm text-muted-foreground">Publish policies, notices and consents; every acceptance is recorded with the version, text fingerprint (SHA-256), time and browser; the IP address is kept in the database only, not in downloads. Mandatory items lock IT Hub for a person once the days to accept have passed.</p></div>
         <div className="flex gap-2 items-center"><select data-testid="policy-filter" className="h-9 rounded-md border bg-background px-2 text-sm" value={show} onChange={e => setShow(e.target.value as any)}>
           {([["active", "Active"], ["draft", "Drafts"], ["inactive", "Inactive"], ["retired", "Retired"], ["all", "All"]] as const).map(([k, l]) => <option key={k} value={k}>{l} ({count(k)})</option>)}</select>
+        <Button variant="outline" className="gap-2" onClick={() => setPfOpen(true)} data-testid="open-policy-file-settings"><Paperclip className="w-4 h-4" />Supporting file settings</Button>
         <Button variant="outline" className="gap-2" onClick={() => setTplOpen(true)} data-testid="open-policy-email-templates"><Mail className="w-4 h-4" />Email templates</Button>
         {canWrite && <Button className="gap-2" onClick={() => setEdit({ requirement: "Mandatory", category: "Policy", dueDays: 7, audience: { all: true }, allowWithdraw: true, push: true, blockAccess: true })}><Plus className="w-4 h-4" />New policy / notice</Button>}</div>
       </div>
@@ -130,6 +133,7 @@ export default function AdminPolicies() {
         {viewPol.body && <div className="whitespace-pre-wrap text-sm leading-relaxed border rounded-lg p-3 bg-muted/30 max-h-[35vh] overflow-y-auto">{viewPol.body}</div>}
         {viewPol.document && <PolicyPdfViewer src={!viewPol.publishedDocumentId || viewPol.unpublishedChanges ? `/api/policies/${viewPol.id}/document?draft=1` : `/api/policies/${viewPol.id}/document?version=${viewPol.version}`} height="60vh" />}
         {!viewPol.body && !viewPol.document && <div className="text-sm text-muted-foreground">No text or PDF yet.</div>}
+        <PolicySupportingFiles policyId={viewPol.id} edit={canWrite && viewPol.status !== "Retired"} />
         <div className="flex gap-2 justify-end flex-wrap">{viewPol.version > 0 && <Button variant="outline" size="sm" className="gap-1" onClick={() => { setHistory(viewPol); setViewPol(null); }}><History className="w-4 h-4" />Version history</Button>}
           {viewPol.version > 0 && <Button variant="outline" size="sm" className="gap-1" onClick={() => { setReport(viewPol); setViewPol(null); }}><Users className="w-4 h-4" />Who accepted</Button>}
           {canWrite && viewPol.status !== "Retired" && <Button size="sm" className="gap-1" onClick={() => { setEdit(viewPol); setViewPol(null); }}><Edit className="w-4 h-4" />Edit</Button>}</div>
@@ -153,7 +157,7 @@ function EditDialog({ p, onClose, onDone }: { p: any; onClose: () => void; onDon
     try {
       let documentPath: string | undefined;
       if (pdf) {
-        if (!/\.pdf$/i.test(pdf.name) || (pdf.type && pdf.type !== "application/pdf")) throw new Error("Only PDF files can be attached");
+        if (!/\.pdf$/i.test(pdf.name)) throw new Error("Only PDF files can be attached");
         if (pdf.size > 20 * 1024 * 1024) throw new Error("The PDF is larger than 20 MB");
         documentPath = (await uploadFile(pdf)).objectPath;
       }
@@ -190,6 +194,7 @@ function EditDialog({ p, onClose, onDone }: { p: any; onClose: () => void; onDon
           <input type="file" accept="application/pdf,.pdf" className="text-xs" onChange={e => { const x = e.target.files?.[0] || null; if (x && !/\.pdf$/i.test(x.name)) { toast({ title: "Only PDF files can be attached", variant: "destructive" }); e.target.value = ""; return; } setPdf(x); }} />
           <div className="text-[11px] text-muted-foreground">Users read it inside IT Hub only: read-only, watermarked with their name, no download or print. Each published version keeps its own PDF.</div>
         </div>
+        {p.id ? <PolicySupportingFiles policyId={p.id} edit /> : <div className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">Supporting files (Word, Excel, forms, images …) can be added after the draft is saved.</div>}
         <div className="space-y-2 rounded-lg border p-3">
           <div className="text-xs font-medium">Who must accept</div>
           <label className="flex items-center gap-2 text-sm"><input type="radio" checked={!!a.all} onChange={() => set("audience", { all: true })} />Everyone using IT Hub</label>

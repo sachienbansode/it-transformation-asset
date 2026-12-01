@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/contexts/auth-context";
 import { useBrand } from "@/lib/brand";
-import { Loader2, ShieldAlert, ZoomIn, ZoomOut, EyeOff } from "lucide-react";
+import { Loader2, ShieldAlert, ZoomIn, ZoomOut, EyeOff , Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 /* ITH-124 — read-only policy PDF viewer.
@@ -23,15 +23,16 @@ function pdfjs() {
 export function PolicyPdfViewer({ src, height = "65vh" }: { src: string; height?: string }) {
   const { user } = useAuth(); const brand = useBrand();
   const box = useRef<HTMLDivElement>(null); const [err, setErr] = useState<string | null>(null); const [loading, setLoading] = useState(true);
-  const [pages, setPages] = useState(0); const [scale, setScale] = useState(1.2); const [hidden, setHidden] = useState(false); const docRef = useRef<any>(null);
+  const [canDl, setCanDl] = useState(false); const [pages, setPages] = useState(0); const [scale, setScale] = useState(1.2); const [hidden, setHidden] = useState(false); const docRef = useRef<any>(null);
 
   // load
   useEffect(() => {
     let cancelled = false; setLoading(true); setErr(null);
     (async () => {
       try {
-        const r = await fetch(src, { credentials: "include", cache: "no-store" });
+        const r = await fetch(src, { credentials: "include", cache: "no-store", headers: { "X-Policy-Viewer": "1" } });
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Could not open the document (${r.status})`);
+        setCanDl(r.headers.get("X-Can-Download") === "1");   // 2.27: Super Admin / Policy Owner only
         const data = new Uint8Array(await r.arrayBuffer());
         const lib = await pdfjs();
         const doc = await lib.getDocument({ data, isEvalSupported: false }).promise;
@@ -44,9 +45,10 @@ export function PolicyPdfViewer({ src, height = "65vh" }: { src: string; height?
   // draw pages + watermark
   useEffect(() => {
     const doc = docRef.current; const el = box.current; if (!doc || !el || !pages) return;
-    let cancelled = false; el.innerHTML = "";
+    let cancelled = false; el.innerHTML = ""; let logo: HTMLImageElement | null = null;
     const mark = `${brand.companyOrApp} · CONFIDENTIAL · ${user?.name || ""} · ${user?.email || ""} · ${new Date().toLocaleString("en-GB", { timeZone: "Asia/Kolkata" })}`;
     (async () => {
+      if (brand.logoUrl) logo = await new Promise<HTMLImageElement | null>(ok => { const i = new Image(); i.crossOrigin = "anonymous"; i.onload = () => ok(i); i.onerror = () => ok(null); i.src = brand.logoUrl; setTimeout(() => ok(null), 3000); });
       for (let n = 1; n <= pages && !cancelled; n++) {
         const page = await doc.getPage(n); const dpr = Math.min(window.devicePixelRatio || 1, 2);
         const vp = page.getViewport({ scale: scale * dpr });
@@ -56,7 +58,15 @@ export function PolicyPdfViewer({ src, height = "65vh" }: { src: string; height?
         el.appendChild(c);
         const ctx = c.getContext("2d")!;
         await page.render({ canvasContext: ctx, viewport: vp }).promise;
-        // watermark burnt into the canvas pixels
+        // 2.26: company watermark — large company name (and logo when set) across the middle of every page
+        ctx.save(); ctx.globalAlpha = 0.07; ctx.fillStyle = "#1f2937"; ctx.textAlign = "center";
+        ctx.translate(vp.width / 2, vp.height / 2); ctx.rotate(-Math.PI / 6);
+        const big = String(brand.companyOrApp || "").toUpperCase(); let fs = Math.round(64 * scale * dpr); ctx.font = `bold ${fs}px sans-serif`;
+        while (ctx.measureText(big).width > vp.width * 1.05 && fs > 18) { fs -= 4; ctx.font = `bold ${fs}px sans-serif`; }
+        ctx.fillText(big, 0, fs * 0.35); ctx.font = `bold ${Math.round(fs * 0.4)}px sans-serif`; ctx.fillText("CONFIDENTIAL — DO NOT COPY OR SHARE", 0, fs * 0.35 + fs * 0.7);
+        ctx.restore();
+        if (logo) { ctx.save(); ctx.globalAlpha = 0.08; const lw = vp.width * 0.35, lh = lw * (logo.height / logo.width || 1); ctx.drawImage(logo, (vp.width - lw) / 2, vp.height * 0.18, lw, lh); ctx.restore(); }
+        // personal watermark burnt into the canvas pixels
         ctx.save(); ctx.globalAlpha = 0.13; ctx.fillStyle = "#1f2937"; ctx.font = `${Math.round(15 * scale * dpr)}px sans-serif`;
         ctx.translate(vp.width / 2, vp.height / 2); ctx.rotate(-Math.PI / 6);
         const w = ctx.measureText(mark).width + 80 * dpr;
@@ -67,7 +77,7 @@ export function PolicyPdfViewer({ src, height = "65vh" }: { src: string; height?
       }
     })().catch(e => !cancelled && setErr(String(e?.message || e)));
     return () => { cancelled = true; };
-  }, [pages, scale, user?.email, brand.companyOrApp]);
+  }, [pages, scale, user?.email, brand.companyOrApp, brand.logoUrl]);
 
   // screenshot / copy deterrents
   useEffect(() => {
@@ -88,8 +98,8 @@ export function PolicyPdfViewer({ src, height = "65vh" }: { src: string; height?
       onContextMenu={e => e.preventDefault()} onDragStart={e => e.preventDefault()} onCopy={e => e.preventDefault()} data-testid="policy-pdf">
       <style>{"@media print { .policy-pdf { display: none !important; } }"}</style>
       <div className="flex items-center gap-2 px-3 py-1.5 border-b bg-background/80 text-xs">
-        <ShieldAlert className="w-3.5 h-3.5 text-amber-600" /><span className="text-muted-foreground">Read-only · watermarked with {brand.companyOrApp} and your name · download, print and screenshots are not allowed{pages ? ` · ${pages} page${pages > 1 ? "s" : ""}` : ""}</span>
-        <div className="ml-auto flex gap-1"><Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => setScale(s => Math.max(0.6, +(s - 0.2).toFixed(1)))} aria-label="Zoom out"><ZoomOut className="w-3.5 h-3.5" /></Button>
+        <ShieldAlert className="w-3.5 h-3.5 text-amber-600" /><span className="text-muted-foreground">Read-only · watermarked with {brand.companyOrApp} and your name · {canDl ? "print and screenshots are not allowed · you can download (Super Admin / Policy Owner)" : "download, print and screenshots are not allowed"}{pages ? ` · ${pages} page${pages > 1 ? "s" : ""}` : ""}</span>
+        <div className="ml-auto flex gap-1">{canDl && <a href={`${src}${src.includes("?") ? "&" : "?"}download=1`} className="inline-flex items-center gap-1 rounded px-2 h-6 text-xs font-medium text-primary hover:bg-muted" title="Only the Super Admin and the Policy Owner role can download (recorded in the audit log)" data-testid="policy-pdf-download"><Download className="w-3.5 h-3.5" />Download PDF</a>}<Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => setScale(s => Math.max(0.6, +(s - 0.2).toFixed(1)))} aria-label="Zoom out"><ZoomOut className="w-3.5 h-3.5" /></Button>
           <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => setScale(s => Math.min(2.4, +(s + 0.2).toFixed(1)))} aria-label="Zoom in"><ZoomIn className="w-3.5 h-3.5" /></Button></div>
       </div>
       <div className="overflow-auto p-3" style={{ height }}>

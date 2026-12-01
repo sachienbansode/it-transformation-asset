@@ -1,4 +1,14 @@
 {
+  "2.27": [
+    "Policy PDFs can be downloaded only by the Super Admin and people with the Policy Owner role ('Download PDF' in the viewer); everyone else reads them in IT Hub only. Every download is in the audit log.",
+    "Supporting files on policies: add Word, Excel, slides, images, zip and other allowed files (with a short description) to any policy; everyone who can see the policy can download them from My Policies and the policy pop-up. Removing a file needs a reason; removed files are kept in the records.",
+    "Policy Register › Supporting file settings (Super Admin): allowed file types, size limit and files per policy. Programs, scripts and web pages can never be allowed. Separate from the company-wide upload list."
+  ],
+  "2.26": [
+    "Device policy: Windows screen lock after 10 minutes for all users. Rule 'Screen locks after at most' is on at 10 minutes with 'Apply on devices' — the NIYTRI agent 1.4.0 sets it on every desktop / laptop (servers untouched); works from the next restart. Devices above 10 minutes fail the rule.",
+    "Save as PDF with date and time (IST) and who exported it: Device Policy (rules / compliance), Incident, Change, Problem and Service Request view and edit screens, Device Health report (list) and each device's health report.",
+    "Policy PDFs: create a policy with only a PDF; clearer upload errors (e.g. server upload limit); company watermark (company name and logo) on every page besides the personal watermark; the document can only be read inside IT Hub — opening its address directly to save it is refused."
+  ],
   "2.25": [
     "Reassign now needs a reason: pick one (Employee left / exit, Role or department change, Transfer to another location, Replacement / upgrade, Shared device rotation, Wrongly issued — correction, Other) and describe it (at least 10 characters).",
     "Asset history shows a 'Reassigned' entry with the reason, from-holder → to-holder and the closed handover number; the new handover's Issued entry carries the same reason.",

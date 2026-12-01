@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { PdfButton } from "@/components/pdf-button";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { Card, CardContent } from "@/components/ui/card";
@@ -35,16 +36,16 @@ async function downloadReport(fmt: "csv" | "xlsx") {
 }
 
 export default function DevicePolicy() {
-  const { toast } = useToast();
+  const { toast } = useToast(); const pdfRef = useRef<HTMLDivElement>(null);
   const dl = (f: "csv" | "xlsx") => downloadReport(f).catch(e => toast({ title: "Download failed", description: e.message, variant: "destructive" }));
   const [tab, setTab] = useState<"policy" | "devices">("devices");
   const { data: pol, error } = useQuery({ queryKey: ["device-policy"], queryFn: () => apiFetch<any>("/device-policy"), retry: false });
   if (error) return <Card><CardContent className="p-8 text-center text-sm text-muted-foreground">{(error as Error).message}</CardContent></Card>;
   const c = pol?.counts || {};
   return (
-    <div className="space-y-4 max-w-7xl">
+    <div className="space-y-4 max-w-7xl bg-background" ref={pdfRef}>
       <PageHero icon={ShieldCheck} tone="green" title="Device Policy" subtitle={<>The company end-user device policy. The NIYTRI agent's data from every computer is checked against it; failed rules show on the device and raise tickets.</>}
-        right={<div className="flex gap-1.5"><Button size="sm" variant="outline" onClick={() => dl("csv")}><Download className="w-4 h-4 mr-1" />Compliance CSV</Button><Button size="sm" variant="outline" onClick={() => dl("xlsx")}><Download className="w-4 h-4 mr-1" />Excel</Button></div>} />
+        right={<div className="flex gap-1.5"><PdfButton target={pdfRef} name={`Device_Policy_${tab === "policy" ? "rules" : "compliance"}`} title={`Device Policy — ${tab === "policy" ? "Policy rules" : "Compliance"}`} subtitle={pol ? `${pol.name} v${pol.version}` : undefined} /><Button size="sm" variant="outline" onClick={() => dl("csv")}><Download className="w-4 h-4 mr-1" />Compliance CSV</Button><Button size="sm" variant="outline" onClick={() => dl("xlsx")}><Download className="w-4 h-4 mr-1" />Excel</Button></div>} />
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
         {[["Compliant", c.compliant || 0, "text-emerald-600"], ["Not compliant", c.non_compliant || 0, "text-red-600"], ["Not checked yet", c.unknown || 0, "text-slate-500"], ["Servers (not applicable)", c.not_applicable || 0, "text-slate-500"]].map(([l, v, cl]) =>
           <div key={l as string} className="rounded-xl border bg-card px-3.5 py-3"><div className="text-[11px] uppercase tracking-wider text-muted-foreground font-semibold">{l}</div><div className={cn("text-2xl font-bold mt-1", cl as string)}>{v as any}</div></div>)}
@@ -70,6 +71,7 @@ function PolicyRules({ pol }: { pol: any }) {
     if (d.on !== undefined && d.on !== r.on) out.push(`${r.label}: ${r.on ? "on" : "off"} → ${d.on ? "on" : "off"}`);
     if (d.severity !== undefined && d.severity !== r.severity) out.push(`${r.label}: ${r.severity} → ${d.severity}`);
     if (d.value !== undefined && String(d.value) !== String(r.value ?? "")) out.push(`${r.label}: ${r.value} → ${d.value}`);
+    if (d.enforce !== undefined && d.enforce !== !!r.enforce) out.push(`${r.label}: applied by agent ${r.enforce ? "on" : "off"} → ${d.enforce ? "on" : "off"}`);
     return out;
   }).concat(applies !== pol.appliesTo ? [`Applies to: ${pol.appliesTo} → ${applies}`] : []);
   async function save() {
@@ -103,6 +105,7 @@ function PolicyRules({ pol }: { pol: any }) {
                   : r.value !== undefined && r.value !== null && <div className="flex items-center gap-1">
                     <Input disabled={!pol.canEdit} className={cn("h-8 text-sm", typeof r.value === "number" ? "w-24" : "w-72")} type={typeof r.value === "number" ? "number" : "text"} value={val(r, "value") ?? ""} onChange={e => set(r.key, "value", typeof r.value === "number" ? e.target.value : e.target.value)} />
                     {r.unit && <span className="text-xs text-muted-foreground">{r.unit}</span>}</div>}
+                {r.enforceable && <label className="flex items-center gap-1.5 text-xs text-muted-foreground" title="The NIYTRI agent sets this on every computer the policy applies to"><Switch disabled={!pol.canEdit || !val(r, "on")} checked={!!val(r, "enforce")} onCheckedChange={v => set(r.key, "enforce", v)} data-testid={`enforce-${r.key}`} />Apply on devices</label>}
                 <select disabled={!pol.canEdit} value={val(r, "severity")} onChange={e => set(r.key, "severity", e.target.value)} className={cn("h-8 rounded-md border bg-background px-2 text-xs", val(r, "severity") === "Critical" ? "text-red-600" : "text-amber-600")}>
                   <option>Critical</option><option>Warning</option></select>
               </div>))}
