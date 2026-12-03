@@ -50,6 +50,29 @@ function audSql(a: Aud) {
   if (!parts.length) return sql`false`;
   return sql`u.is_active AND (${sql.join(parts, sql` OR `)})`;
 }
+/* 2.30 (ITH-224): p.audience = who must ACCEPT; p.read_audience = who can READ (null = same people). Readers = both groups. */
+const readAudOf = (p: any): Aud | null => { let r = p.read_audience; if (typeof r === "string") { try { r = JSON.parse(r); } catch { r = null; } } return r && typeof r === "object" ? r : null; };
+const readerSql = (p: any) => { const r = readAudOf(p); return r ? sql`((${audSql(r)}) OR (${audSql(p.audience || {})}))` : audSql(p.audience || {}); };
+function cleanAud(a: any, what: string): Aud {
+  const x = a || { all: true };
+  const out: Aud = x.all ? { all: true } : { roles: (x.roles || []).map(Number).filter(Boolean), departments: (x.departments || []).map(String).filter(Boolean), userTypes: (x.userTypes || []).filter((t: string) => ["internal", "external"].includes(t)), users: (x.users || []).map(Number).filter(Boolean), ...(x.agentUsers ? { agentUsers: true } : {}) };
+  if (!out.all && !out.roles?.length && !out.departments?.length && !out.userTypes?.length && !out.users?.length && !out.agentUsers) throw Object.assign(new Error(`Choose who ${what} (everyone, or roles / departments / user type / selected employees)`), { status: 400 });
+  return out;
+}
+/** Everyone who can read the policy, with: must they accept, their decision (this version), when they first opened it, acknowledged. */
+async function readerRows(p: any, version = p.version) {
+  return rowsOf(await db.execute(sql`
+    SELECT u.id AS "userId", u.name, u.email, u.employee_code AS "employeeCode", coalesce(m.label, u.department) AS department, coalesce(u.user_type, 'internal') AS "userType",
+           (${audSql(p.audience || {})}) AS "mustAccept",
+           d.decision, d.at AS "decidedAt", d.method,
+           r.first_opened_at AS "openedAt", r.last_opened_at AS "lastOpenedAt", r.open_count AS "opens", r.acknowledged_at AS "acknowledgedAt"
+    FROM users u
+    LEFT JOIN masters m ON m.category = 'department' AND lower(m.key) = lower(coalesce(u.department, ''))
+    LEFT JOIN LATERAL (SELECT decision, at, method FROM policy_acceptances a WHERE a.policy_id = ${p.id} AND a.user_id = u.id AND a.version = ${version} ORDER BY a.at DESC, a.id DESC LIMIT 1) d ON true
+    LEFT JOIN policy_reads r ON r.policy_id = ${p.id} AND r.version = ${version} AND r.user_id = u.id
+    WHERE ${readerSql(p)} ORDER BY u.name`));
+}
+
 /** Latest decision per user for the current version of one policy. */
 async function statusRows(p: any) {
   return rowsOf(await db.execute(sql`
@@ -72,20 +95,25 @@ export async function policiesFor(userId: number) {
   const pol = rowsOf(await db.execute(sql`SELECT * FROM policies WHERE status = 'Published' AND version > 0 ORDER BY published_at DESC`));
   const out: any[] = [];
   for (const p of pol) {
-    const [hit] = rowsOf(await db.execute(sql`SELECT 1 AS ok FROM users u WHERE u.id = ${userId} AND ${audSql(p.audience || {})}`));
+    const [hit] = rowsOf(await db.execute(sql`SELECT (${audSql(p.audience || {})}) AS must FROM users u WHERE u.id = ${userId} AND ${readerSql(p)}`));
     if (!hit) continue;
+    const must = hit.must === true;
+    const [rd] = rowsOf(await db.execute(sql`SELECT first_opened_at, acknowledged_at FROM policy_reads WHERE policy_id = ${p.id} AND version = ${p.version} AND user_id = ${userId}`));
     const [d] = rowsOf(await db.execute(sql`SELECT decision, at, version FROM policy_acceptances WHERE policy_id = ${p.id} AND user_id = ${userId} AND version = ${p.version} ORDER BY at DESC, id DESC LIMIT 1`));
     const [v] = rowsOf(await db.execute(sql`SELECT title, body, body_sha256, change_note, published_at, document_id, (SELECT file_name FROM policy_documents d WHERE d.id = policy_versions.document_id) AS document_name, (SELECT pages FROM policy_documents d WHERE d.id = policy_versions.document_id) AS document_pages FROM policy_versions WHERE policy_id = ${p.id} AND version = ${p.version}`));
     const accepted = d?.decision === "Accepted";
     const decided = !!d && d.decision !== "Withdrawn";
     const due = overdueAt(p);
     out.push({ documentId: v?.document_id || null, documentName: v?.document_name || null, documentPages: v?.document_pages || null, id: p.id, code: p.code, title: v?.title || p.title, category: p.category, requirement: p.requirement, version: p.version, body: v?.body || p.body, changeNote: v?.change_note,
-      publishedAt: p.published_at, dueAt: p.requirement === "Mandatory" ? due : null, allowWithdraw: p.allow_withdraw && p.requirement === "Optional",
-      decision: d?.decision || null, decidedAt: d?.at || null, pending: p.requirement === "Mandatory" || p.requirement === "Information" ? !accepted : !decided,
-      blockAccess: p.requirement === "Mandatory" && p.block_access !== false,
-      overdue: p.requirement === "Mandatory" && !accepted && !!due && due < new Date(),
+      publishedAt: p.published_at, dueAt: must && p.requirement === "Mandatory" ? due : null, allowWithdraw: must && p.allow_withdraw && p.requirement === "Optional",
+      decision: d?.decision || null, decidedAt: d?.at || null,
+      // 2.30: readers who need not accept are never pending, overdue or halted
+      mustAccept: must, openedAt: rd?.first_opened_at || null, acknowledgedAt: rd?.acknowledged_at || null,
+      pending: must && (p.requirement === "Mandatory" || p.requirement === "Information" ? !accepted : !decided),
+      blockAccess: must && p.requirement === "Mandatory" && p.block_access !== false,
+      overdue: must && p.requirement === "Mandatory" && !accepted && !!due && due < new Date(),
       // access is halted only when the policy says so
-      halts: p.requirement === "Mandatory" && p.block_access !== false && !accepted && !!due && due < new Date() });
+      halts: must && p.requirement === "Mandatory" && p.block_access !== false && !accepted && !!due && due < new Date() });
   }
   return out;
 }
@@ -154,7 +182,9 @@ router.post("/my-policies/:id/decision", requireAuth, wrap(async (req, res) => {
   const me = uid(req)!; const id = Number(req.params.id);
   const [p] = rowsOf(await db.execute(sql`SELECT * FROM policies WHERE id = ${id} AND status = 'Published'`));
   if (!p) return fail(res, 404, "Policy not found");
-  if (!(await policiesFor(me)).some(x => x.id === id)) return fail(res, 403, "This policy does not apply to you");
+  const mine = (await policiesFor(me)).find(x => x.id === id);
+  if (!mine) return fail(res, 403, "This policy does not apply to you");
+  if (!mine.mustAccept) return fail(res, 400, "You do not need to accept this policy — it is shared for your information (use Mark as read)");
   const decision = String(req.body?.decision || "");
   if (Number(req.body?.version) !== Number(p.version)) return fail(res, 409, "A newer version has been published — read it again before accepting");
   if (!["Accepted", "Declined", "Withdrawn"].includes(decision)) return fail(res, 400, "Decision must be Accepted, Declined or Withdrawn");
@@ -168,6 +198,17 @@ router.post("/my-policies/:id/decision", requireAuth, wrap(async (req, res) => {
   await recordDecision(p, me, decision, { method: "web", ip: req.ip, userAgent: req.get("user-agent"), note: s(req.body?.note, 500) });
   const by = await getPerformedBy(me).catch(() => "User");
   void logAudit({ entityType: "policy", entityId: id, action: decision.toLowerCase(), performedBy: by, summary: `${decision} ${p.code} v${p.version}: ${p.title}` }).catch(() => {});
+  res.json({ ok: true });
+}));
+
+/** 2.30: record that the person opened the policy (and, optionally, "Mark as read"). */
+router.post("/my-policies/:id/read", requireAuth, wrap(async (req, res) => {
+  const me = uid(req)!; const id = Number(req.params.id);
+  const mine = (await policiesFor(me)).find(x => x.id === id); if (!mine) return fail(res, 403, "This policy is not available to you");
+  const ack = req.body?.acknowledge === true;
+  await db.execute(sql`INSERT INTO policy_reads (policy_id, version, user_id, acknowledged_at) VALUES (${id}, ${mine.version}, ${me}, ${ack ? sql`now()` : sql`NULL`})
+    ON CONFLICT (policy_id, version, user_id) DO UPDATE SET last_opened_at = now(), open_count = policy_reads.open_count + 1, acknowledged_at = coalesce(policy_reads.acknowledged_at, EXCLUDED.acknowledged_at)`);
+  if (ack && !mine.acknowledgedAt) { const by = await getPerformedBy(me).catch(() => "User"); void logAudit({ entityType: "policy", entityId: id, action: "mark_read", performedBy: by, summary: `Marked as read ${mine.code} v${mine.version}: ${mine.title}` }).catch(() => {}); }
   res.json({ ok: true });
 }));
 
@@ -185,9 +226,11 @@ router.get("/policies", requireAuth, wrap(async (req, res) => {
       const r = await statusRows(p); const due = overdueAt(p);
       const acc = r.filter(x => x.decision === "Accepted").length, dec = r.filter(x => x.decision === "Declined").length;
       const pend = r.length - acc - dec;
-      stats = { audience: r.length, accepted: acc, declined: dec, pending: pend, overdue: p.status === "Published" && p.requirement === "Mandatory" && p.block_access !== false && due && due < new Date() ? r.length - acc : 0 };
+      const rr = await readerRows(p);
+      stats = { audience: r.length, accepted: acc, declined: dec, pending: pend, overdue: p.status === "Published" && p.requirement === "Mandatory" && p.block_access !== false && due && due < new Date() ? r.length - acc : 0,
+        readers: rr.length, opened: rr.filter(x => x.openedAt).length, readOnly: rr.filter(x => !x.mustAccept).length, acknowledged: rr.filter(x => !x.mustAccept && x.acknowledgedAt).length };
     }
-    out.push({ id: p.id, code: p.code, title: p.title, category: p.category, body: p.body, requirement: p.requirement, audience: p.audience, dueDays: p.due_days, allowWithdraw: p.allow_withdraw,
+    out.push({ id: p.id, code: p.code, title: p.title, category: p.category, body: p.body, requirement: p.requirement, audience: p.audience, readAudience: readAudOf(p), dueDays: p.due_days, allowWithdraw: p.allow_withdraw,
       push: p.push, blockAccess: p.block_access !== false, status: p.status, version: p.version, publishedAt: p.published_at, publishedBy: p.published_by, systemKey: p.system_key, updatedAt: p.updated_at, statusNote: p.status_note, dueAt: p.version > 0 ? overdueAt(p) : null,
       unpublishedChanges: p.version > 0 && (p.body !== p.published_body || p.title !== p.published_title || p.requirement !== p.published_requirement || (p.document_id ?? null) !== (p.published_document_id ?? null)),
       document: await docInfo(p.document_id), publishedDocumentId: p.published_document_id ?? null, stats });
@@ -201,10 +244,11 @@ function readPolicy(b: any) {
   const category = ["Policy", "Notice", "Consent"].includes(b.category) ? b.category : "Policy";
   const requirement = ["Mandatory", "Optional", "Information"].includes(b.requirement) ? b.requirement : "Mandatory";
   const due = Math.round(Number(b.dueDays ?? 7)); if (!(due >= 0 && due <= 90)) throw Object.assign(new Error("Days to accept must be 0–90"), { status: 400 });
+  const readAudience: Aud | null = b.readAudience === undefined || b.readAudience === null || b.readAudience?.same ? null : cleanAud(b.readAudience, "can read it");
   const a = b.audience || { all: true };
   const audience: Aud = a.all ? { all: true } : { roles: (a.roles || []).map(Number).filter(Boolean), departments: (a.departments || []).map(String).filter(Boolean), userTypes: (a.userTypes || []).filter((t: string) => ["internal", "external"].includes(t)), users: [...new Set<number>((a.users || []).map(Number).filter(Boolean))].slice(0, 2000), ...(a.agentUsers ? { agentUsers: true } : {}) };
   if (!audience.all && !audience.roles?.length && !audience.departments?.length && !audience.userTypes?.length && !audience.users?.length && !audience.agentUsers) throw Object.assign(new Error("Choose who must accept it (everyone, or roles / departments / user type / selected employees)"), { status: 400 });
-  return { title, body, category, requirement, dueDays: due, audience, allowWithdraw: b.allowWithdraw !== false, push: b.push !== false, blockAccess: requirement === "Mandatory" && b.blockAccess !== false };
+  return { title, body, category, requirement, dueDays: due, audience, readAudience, allowWithdraw: b.allowWithdraw !== false, push: b.push !== false, blockAccess: requirement === "Mandatory" && b.blockAccess !== false };
 }
 
 router.post("/policies", requireAuth, wrap(async (req, res) => {
@@ -213,8 +257,8 @@ router.post("/policies", requireAuth, wrap(async (req, res) => {
   const by = await getPerformedBy(uid(req)).catch(() => "Admin");
   const [n] = rowsOf(await db.execute(sql`SELECT coalesce(max(substring(code from 5)::int), 0) + 1 AS n FROM policies WHERE code ~ '^POL-[0-9]+$'`));
   const code = `POL-${String(n.n).padStart(4, "0")}`;
-  const [r] = rowsOf(await db.execute(sql`INSERT INTO policies (code, title, category, body, requirement, audience, due_days, allow_withdraw, push, block_access, created_by)
-    VALUES (${code}, ${v.title}, ${v.category}, ${v.body}, ${v.requirement}, ${JSON.stringify(v.audience)}::jsonb, ${v.dueDays}, ${v.allowWithdraw}, ${v.push}, ${v.blockAccess}, ${by}) RETURNING id, code`));
+  const [r] = rowsOf(await db.execute(sql`INSERT INTO policies (code, title, category, body, requirement, audience, due_days, allow_withdraw, push, block_access, created_by, read_audience)
+    VALUES (${code}, ${v.title}, ${v.category}, ${v.body}, ${v.requirement}, ${JSON.stringify(v.audience)}::jsonb, ${v.dueDays}, ${v.allowWithdraw}, ${v.push}, ${v.blockAccess}, ${by}, ${v.readAudience ? JSON.stringify(v.readAudience) : null}::jsonb) RETURNING id, code`));
   let doc: any = null;
   if (req.body?.documentPath) {
     try { doc = await attachDocument(r.id, req.body.documentPath, by); await db.execute(sql`UPDATE policies SET document_id = ${doc.id} WHERE id = ${r.id}`); }
@@ -230,15 +274,15 @@ router.patch("/policies/:id", requireAuth, wrap(async (req, res) => {
   const [p] = rowsOf(await db.execute(sql`SELECT * FROM policies WHERE id = ${id}`)); if (!p) return fail(res, 404, "Policy not found");
   if (p.status === "Retired") return fail(res, 400, "A retired policy cannot be edited — restore it first");
   const removeDoc = req.body?.removeDocument === true;
-  const v = readPolicy({ ...{ title: p.title, body: p.body, category: p.category, requirement: p.requirement, dueDays: p.due_days, audience: p.audience, allowWithdraw: p.allow_withdraw, push: p.push, blockAccess: p.block_access }, ...req.body,
+  const v = readPolicy({ ...{ title: p.title, body: p.body, category: p.category, requirement: p.requirement, dueDays: p.due_days, audience: p.audience, readAudience: readAudOf(p), allowWithdraw: p.allow_withdraw, push: p.push, blockAccess: p.block_access }, ...req.body,
     __hasDocument: !!req.body?.documentPath || (!!p.document_id && !removeDoc) });
   const by = await getPerformedBy(uid(req)).catch(() => "Admin");
   let docId: number | null = removeDoc ? null : p.document_id; let doc: any = null;
   if (req.body?.documentPath) { doc = await attachDocument(id, req.body.documentPath, by); docId = doc.id; }
-  await db.execute(sql`UPDATE policies SET title = ${v.title}, body = ${v.body}, category = ${v.category}, requirement = ${v.requirement}, audience = ${JSON.stringify(v.audience)}::jsonb, due_days = ${v.dueDays},
+  await db.execute(sql`UPDATE policies SET title = ${v.title}, body = ${v.body}, category = ${v.category}, requirement = ${v.requirement}, audience = ${JSON.stringify(v.audience)}::jsonb, read_audience = ${v.readAudience ? JSON.stringify(v.readAudience) : null}::jsonb, due_days = ${v.dueDays},
     allow_withdraw = ${v.allowWithdraw}, push = ${v.push}, block_access = ${v.blockAccess}, document_id = ${docId}, updated_at = now() WHERE id = ${id}`);
   gateCache.clear();
-  const ch = [v.title !== p.title && "title", v.body !== p.body && "text", doc && `PDF ${doc.file_name} (#${String(doc.sha256).slice(0, 10)})`, removeDoc && p.document_id && "PDF removed", v.requirement !== p.requirement && "acceptance type", JSON.stringify(v.audience) !== JSON.stringify(p.audience) && "audience", v.dueDays !== p.due_days && "days", v.blockAccess !== (p.block_access !== false) && "halt access"].filter(Boolean);
+  const ch = [v.title !== p.title && "title", v.body !== p.body && "text", doc && `PDF ${doc.file_name} (#${String(doc.sha256).slice(0, 10)})`, removeDoc && p.document_id && "PDF removed", v.requirement !== p.requirement && "acceptance type", JSON.stringify(v.audience) !== JSON.stringify(p.audience) && "who must accept", JSON.stringify(v.readAudience) !== JSON.stringify(readAudOf(p)) && "who can read", v.dueDays !== p.due_days && "days", v.blockAccess !== (p.block_access !== false) && "halt access"].filter(Boolean);
   audit(id, "edit", by, `Edited ${p.code}${ch.length ? `: ${ch.join(", ")}` : ""}${p.version > 0 ? " (unpublished)" : ""}`);
   res.json({ ok: true, note: p.version > 0 ? "Saved as changes — publish a new version for users to accept" : undefined });
 }));
@@ -262,6 +306,7 @@ router.post("/policies/:id/publish", requireAuth, wrap(async (req, res) => {
   const [np] = rowsOf(await db.execute(sql`SELECT * FROM policies WHERE id = ${id}`));
   let notified = 0;
   if (np.push) notified = await notifyAudience(np, ver === 1 ? "New" : "Updated");
+  if (np.push) notified += await notifyReaders(np, ver === 1 ? "New" : "Updated");
   void logAudit({ entityType: "policy", entityId: id, action: "publish", performedBy: by, summary: `Published ${p.code} v${ver} (${p.requirement}): ${p.title}${note ? ` — ${note}` : ""}` }).catch(() => {});
   res.json({ ok: true, version: ver, notified });
 }));
@@ -338,6 +383,17 @@ async function notifyAudience(p: any, what: "New" | "Updated" | "Reminder" | "Re
   if (extra) msg = `${extra} ${msg}`;
   for (const r of rows) await db.execute(sql`INSERT INTO notifications (user_id, title, message, type, link) VALUES (${r.userId}, ${title.slice(0, 200)}, ${msg}, ${p.requirement === "Mandatory" ? "warning" : "info"}, '/my-policies')`);
   void policyEmails(p, what, rows, msg);   // 2.08: one email per person from the editable template (Policy Register › Email templates)
+  return rows.length;
+}
+
+/** 2.30: people who can read but need not accept — told once when a version is published (no deadline, no reminders). */
+async function notifyReaders(p: any, what: "New" | "Updated") {
+  const rows = (await readerRows(p)).filter(r => !r.mustAccept);
+  if (!rows.length) return 0;
+  const title = `${what === "Updated" ? "Updated" : "New"} ${String(p.category || "policy").toLowerCase()} for your information: ${p.title}`;
+  const msg = "Shared with you for information — please read it in My Policies. Acceptance is not required.";
+  for (const r of rows) await db.execute(sql`INSERT INTO notifications (user_id, title, message, type, link) VALUES (${r.userId}, ${title.slice(0, 200)}, ${msg}, 'info', '/my-policies')`);
+  void policyEmails({ ...p, requirement: "Information", due_days: 0 }, what, rows, msg);
   return rows.length;
 }
 
@@ -489,6 +545,31 @@ router.get("/policies/:id/report", requireAuth, wrap(async (req, res) => {
     FROM policy_versions v WHERE policy_id = ${p.id} ORDER BY version DESC`));
   res.json({ policy: { id: p.id, code: p.code, title: p.title, version: p.version, requirement: p.requirement, dueAt: overdueAt(p) }, users: p.version ? await statusRows(p) : [], versions });
 }));
+/** 2.30 (ITH-224): summary — who can read, opened, must accept, accepted, pending, overdue; by department; people lists. */
+router.get("/policies/:id/summary", requireAuth, wrap(async (req, res) => {
+  if (!await admin(req, "read")) return fail(res, 403, NO_ACCESS);
+  const [p] = rowsOf(await db.execute(sql`SELECT * FROM policies WHERE id = ${Number(req.params.id)}`)); if (!p) return fail(res, 404, "Policy not found");
+  const versions = rowsOf(await db.execute(sql`SELECT version, published_at AS "publishedAt" FROM policy_versions WHERE policy_id = ${p.id} ORDER BY version DESC`));
+  const version = Number(req.query.version) || p.version;
+  if (!version) return res.json({ policy: { id: p.id, code: p.code, title: p.title, version: 0 }, versions, counts: null, byDepartment: [], people: [] });
+  const due = overdueAt(p); const late = version === p.version && p.status === "Published" && p.requirement === "Mandatory" && !!due && due < new Date();
+  const people = (await readerRows(p, version)).map(r => {
+    const accepted = r.decision === "Accepted", declined = r.decision === "Declined";
+    const state = !r.mustAccept ? (r.acknowledgedAt ? "Marked as read" : r.openedAt ? "Opened" : "Not opened") : accepted ? "Accepted" : declined ? "Declined" : late ? (p.block_access !== false ? "Overdue — access halted" : "Overdue") : "Pending";
+    return { ...r, state };
+  });
+  const count = (l: any[]) => { const must = l.filter(x => x.mustAccept), ro = l.filter(x => !x.mustAccept);
+    const acc = must.filter(x => x.decision === "Accepted").length, dec = must.filter(x => x.decision === "Declined").length;
+    return { canRead: l.length, opened: l.filter(x => x.openedAt || x.decision).length, mustAccept: must.length, accepted: acc, declined: dec, pending: must.length - acc - dec,
+      overdue: late ? must.length - acc - dec : 0, readOnly: ro.length, readOnlyOpened: ro.filter(x => x.openedAt).length, acknowledged: ro.filter(x => x.acknowledgedAt).length,
+      acceptedPct: must.length ? Math.round(acc / must.length * 100) : null, openedPct: l.length ? Math.round(l.filter(x => x.openedAt || x.decision).length / l.length * 100) : null }; };
+  const depts = [...new Set(people.map(x => x.department || "—"))].sort();
+  res.json({ policy: { id: p.id, code: p.code, title: p.title, version: p.version, requirement: p.requirement, category: p.category, status: p.status, dueAt: due, blockAccess: p.block_access !== false,
+      readAudience: readAudOf(p), audience: p.audience }, version, versions, counts: count(people),
+    byDepartment: depts.map(d => ({ department: d, ...count(people.filter(x => (x.department || "—") === d)) })), people,
+    note: version !== p.version ? "Groups are today's groups; decisions and reads are for the version shown." : undefined });
+}));
+
 /** Full decision log (all versions, append-only) — for audit / DPDP requests. */
 router.get("/policies/:id/log", requireAuth, wrap(async (req, res) => {
   if (!await admin(req, "read")) return fail(res, 403, NO_ACCESS);

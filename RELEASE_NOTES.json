@@ -1,4 +1,18 @@
 {
+  "2.30": [
+    "Policies have two groups: 'Who can read' and 'Who must accept' — each Everyone or a custom selection (roles, departments, user types, named employees). People who must accept are always readers.",
+    "Only the must-accept group gets the accept pop-up, the deadline, reminders and the access halt. Everyone else sees the policy 'For information' in My Policies (text, PDF, supporting files) with an optional 'Mark as read'; they are told once when it is published.",
+    "Clicking a policy shows its summary: can read, opened (%), must accept, accepted (%), pending, overdue, read-only marked as read; by department; people lists (pending, done, read only opened / not opened) with search; version picker; Excel export with date and time.",
+    "Policy Register list shows both groups and 'N can read · M opened'. Existing policies behave exactly as before (readers = those who must accept). Group changes are in the audit log."
+  ],
+  "2.29": [
+    "Policy documents: 'Full screen' button in the PDF viewer (My Policies, the accept pop-up and the Policy Register). The document fills the screen and is zoomed to fit; watermarks, no-copy / no-print and the hide-when-not-in-focus protection stay on. Esc or 'Exit full screen' returns to the pop-up.",
+    "Viewer toolbar shortened so the buttons fit; 'Click here to continue reading' now works with a click."
+  ],
+  "2.28": [
+    "Policy Register list tidied: policy name has room (no more one-word lines), details on two short lines, columns top-aligned; actions are View, Edit, Publish (orange, only when there is something to publish) and More (Who accepted, Resend / remind, Version history, and the rest) — no sideways scrolling on a laptop screen.",
+    "Saving a policy: the confirmation now lists the changes in plain words (title, acceptance, text, the PDF file name and size, who must accept) and is asked before the PDF is uploaded. Cancel keeps you in the form with nothing changed — no 'Could not save' error."
+  ],
   "2.27": [
     "Policy PDFs can be downloaded only by the Super Admin and people with the Policy Owner role ('Download PDF' in the viewer); everyone else reads them in IT Hub only. Every download is in the audit log.",
     "Supporting files on policies: add Word, Excel, slides, images, zip and other allowed files (with a short description) to any policy; everyone who can see the policy can download them from My Policies and the policy pop-up. Removing a file needs a reason; removed files are kept in the records.",

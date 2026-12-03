@@ -33,14 +33,14 @@ export function PolicySupportingFiles({ policyId, edit = false, compact = false 
       if (!r.ok) throw new Error(r.status === 413 ? `the web server refused a ${(f.size / 1048576).toFixed(1)} MB file (IT: raise nginx client_max_body_size)` : (await r.json().catch(() => ({} as any))).error || `HTTP ${r.status}`);
       await apiFetch(`/policies/${policyId}/files`, { method: "POST", headers: { "X-No-Confirm": "1" }, body: JSON.stringify({ objectPath, fileName: f.name, description: desc }) });
       toast({ title: `Added ${f.name}` }); setDesc(""); refetch(); qc.invalidateQueries({ queryKey: ["policies"] });
-    } catch (e: any) { toast({ title: "Not added", description: e.message, variant: "destructive" }); }
+    } catch (e: any) { if (!e?.cancelled) toast({ title: "Not added", description: e.message, variant: "destructive" }); }
     finally { setBusy(false); if (inp.current) inp.current.value = ""; }
   }
   async function remove(f: any) {
     const reason = await reasonDialog(`Remove “${f.name}” from this policy? Users will no longer see it. It is kept in the records.`, { title: "Remove supporting file", confirmText: "Remove", destructive: true, label: "Reason (kept in the audit log)", minLength: 5 });
     if (!reason) return;
     try { await apiFetch(`/policies/${policyId}/files/${f.id}/remove`, { method: "POST", headers: { "X-No-Confirm": "1" }, body: JSON.stringify({ reason }) }); toast({ title: "Removed" }); refetch(); }
-    catch (e: any) { toast({ title: "Not removed", description: e.message, variant: "destructive" }); }
+    catch (e: any) { if (!e?.cancelled) toast({ title: "Not removed", description: e.message, variant: "destructive" }); }
   }
   return (
     <div className="rounded-lg border p-3 space-y-2" data-testid="policy-files">
@@ -73,7 +73,7 @@ export function SupportingFileSettings({ onClose }: { onClose: () => void }) {
     try {
       await apiFetch("/policy-file-settings", { method: "PUT", headers: { "X-No-Confirm": "1" }, body: JSON.stringify({ types: (types ?? cfg!.types.join(", ")).split(/[,;\s]+/).filter(Boolean), maxMB: Number(maxMB ?? cfg!.maxMB), maxFiles: Number(maxFiles ?? cfg!.maxFiles) }) });
       toast({ title: "Supporting file settings saved" }); qc.invalidateQueries({ queryKey: ["policy-file-settings"] }); onClose();
-    } catch (e: any) { toast({ title: "Not saved", description: e.message, variant: "destructive" }); } finally { setBusy(false); }
+    } catch (e: any) { if (!e?.cancelled) toast({ title: "Not saved", description: e.message, variant: "destructive" }); } finally { setBusy(false); }
   }
   return (
     <Dialog open onOpenChange={o => !o && !busy && onClose()}><DialogContent className="max-w-lg" data-testid="policy-file-settings">

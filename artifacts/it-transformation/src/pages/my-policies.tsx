@@ -65,7 +65,7 @@ export default function MyPolicies() {
   useEffect(() => { if (data && !pending.length && tab === "pending") setTab("all"); }, [!!data]);
   const refresh = () => { qc.invalidateQueries(); setView(null); };
   const shown = (tab === "pending" ? pending : tab === "done" ? done : list).filter(p => !q.trim() || [p.title, p.code, p.category].some((v: string) => v?.toLowerCase().includes(q.trim().toLowerCase())));
-  const status = (p: any) => p.halts ? ["Access halted — accept", "bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-300"] : p.overdue ? ["Overdue", "bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-300"]
+  const status = (p: any) => p.mustAccept === false ? (p.acknowledgedAt ? ["Marked as read", "bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-300"] : ["For information", "bg-sky-50 text-sky-700 dark:bg-sky-900/20 dark:text-sky-300"]) : p.halts ? ["Access halted — accept", "bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-300"] : p.overdue ? ["Overdue", "bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-300"]
     : p.pending ? [p.requirement === "Optional" ? "Your choice" : p.requirement === "Information" ? "To read" : "To accept", "bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-300"]
     : p.decision === "Accepted" ? [p.requirement === "Information" ? "Acknowledged" : "Accepted", "bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-300"] : [p.decision, "bg-muted text-muted-foreground"];
   return (
@@ -92,11 +92,11 @@ export default function MyPolicies() {
               <tr key={p.id} className="border-b last:border-0 hover:bg-muted/30 cursor-pointer" onClick={() => setView(p)}>
                 <td className="px-4 py-2.5"><div className="font-medium flex items-center gap-1.5">{p.pending ? <FileClock className={cn("w-4 h-4 shrink-0", p.overdue ? "text-red-600" : "text-amber-600")} /> : <FileCheck2 className="w-4 h-4 shrink-0 text-emerald-600" />}{p.title}</div>
                   <div className="text-xs text-muted-foreground pl-5">{p.code}{p.documentId ? " · PDF" : ""}</div></td>
-                <td className="px-3 py-2.5 text-xs"><span className={cn("px-2 py-0.5 rounded-full font-semibold", p.requirement === "Mandatory" ? "bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-300" : p.requirement === "Optional" ? "bg-blue-50 text-blue-700 dark:bg-blue-900/20 dark:text-blue-300" : "bg-muted")}>{p.requirement}</span><div className="text-muted-foreground mt-0.5">{p.category}</div></td>
+                <td className="px-3 py-2.5 text-xs"><span className={cn("px-2 py-0.5 rounded-full font-semibold", p.mustAccept === false ? "bg-sky-50 text-sky-700 dark:bg-sky-900/20 dark:text-sky-300" : p.requirement === "Mandatory" ? "bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-300" : p.requirement === "Optional" ? "bg-blue-50 text-blue-700 dark:bg-blue-900/20 dark:text-blue-300" : "bg-muted")}>{p.mustAccept === false ? "For information" : p.requirement}</span><div className="text-muted-foreground mt-0.5">{p.category}</div></td>
                 <td className="px-3 py-2.5 text-xs">v{p.version}</td>
                 <td className="px-3 py-2.5 text-xs whitespace-nowrap">{fmtDate(p.publishedAt)}</td>
                 <td className="px-3 py-2.5 text-xs"><span className={cn("px-2 py-0.5 rounded-full font-semibold whitespace-nowrap", cls)}>{st}</span></td>
-                <td className="px-3 py-2.5 text-xs whitespace-nowrap">{p.pending ? (p.dueAt ? fmtDate(p.dueAt) : "—") : fmtDate(p.decidedAt)}</td>
+                <td className="px-3 py-2.5 text-xs whitespace-nowrap">{p.mustAccept === false ? (p.acknowledgedAt ? fmtDate(p.acknowledgedAt) : "—") : p.pending ? (p.dueAt ? fmtDate(p.dueAt) : "—") : fmtDate(p.decidedAt)}</td>
                 <td className="px-4 py-2.5 text-right"><Button size="sm" variant={p.pending ? "default" : "outline"} className="gap-1.5" onClick={e => { e.stopPropagation(); setView(p); }}><Eye className="w-3.5 h-3.5" />{p.pending ? (p.requirement === "Optional" ? "Read & decide" : "Read & accept") : "View"}</Button></td>
               </tr>); })}
             {!isLoading && !shown.length && <tr><td colSpan={7} className="p-6 text-center text-muted-foreground">{tab === "pending" ? "You are all caught up — nothing to act on." : "No policies here."}</td></tr>}

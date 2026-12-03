@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/contexts/auth-context";
 import { useBrand } from "@/lib/brand";
-import { Loader2, ShieldAlert, ZoomIn, ZoomOut, EyeOff , Download } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Loader2, ShieldAlert, ZoomIn, ZoomOut, EyeOff, Download, Maximize2, Minimize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 /* ITH-124 — read-only policy PDF viewer.
@@ -79,6 +80,19 @@ export function PolicyPdfViewer({ src, height = "65vh" }: { src: string; height?
     return () => { cancelled = true; };
   }, [pages, scale, user?.email, brand.companyOrApp, brand.logoUrl]);
 
+  // 2.29 (ITH-223) full-screen reading: the viewer itself goes full screen (watermarks and protections stay); Esc or the button exits
+  const root = useRef<HTMLDivElement>(null); const [full, setFull] = useState(false); const prevScale = useRef(1.2);
+  useEffect(() => {
+    const ch = () => { const on = document.fullscreenElement === root.current; setFull(on); if (!on) setScale(prevScale.current); };
+    document.addEventListener("fullscreenchange", ch); return () => document.removeEventListener("fullscreenchange", ch);
+  }, []);
+  async function toggleFull() {
+    if (document.fullscreenElement) { await document.exitFullscreen().catch(() => {}); return; }
+    prevScale.current = scale;
+    try { await root.current?.requestFullscreen({ navigationUI: "hide" } as any); setScale(s => Math.max(s, Math.min(2.2, +((window.screen.width - 120) / 820).toFixed(1)))); }
+    catch { setFull(f => !f); }   // browsers without the Fullscreen API: fill the window instead
+  }
+
   // screenshot / copy deterrents
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -94,20 +108,21 @@ export function PolicyPdfViewer({ src, height = "65vh" }: { src: string; height?
   }, []);
 
   return (
-    <div className="policy-pdf rounded-lg border bg-muted/40 relative select-none" style={{ userSelect: "none", WebkitUserSelect: "none" }}
+    <div ref={root} className={cn("policy-pdf rounded-lg border bg-muted/40 relative select-none flex flex-col", full && "fixed inset-0 z-[200] rounded-none border-0 bg-muted")} style={{ userSelect: "none", WebkitUserSelect: "none" }}
       onContextMenu={e => e.preventDefault()} onDragStart={e => e.preventDefault()} onCopy={e => e.preventDefault()} data-testid="policy-pdf">
       <style>{"@media print { .policy-pdf { display: none !important; } }"}</style>
-      <div className="flex items-center gap-2 px-3 py-1.5 border-b bg-background/80 text-xs">
-        <ShieldAlert className="w-3.5 h-3.5 text-amber-600" /><span className="text-muted-foreground">Read-only · watermarked with {brand.companyOrApp} and your name · {canDl ? "print and screenshots are not allowed · you can download (Super Admin / Policy Owner)" : "download, print and screenshots are not allowed"}{pages ? ` · ${pages} page${pages > 1 ? "s" : ""}` : ""}</span>
+      <div className="flex items-center gap-2 px-3 py-1.5 border-b bg-background/80 text-xs shrink-0">
+        <ShieldAlert className="w-3.5 h-3.5 text-amber-600" /><span className="text-muted-foreground min-w-0 truncate" title={`Read-only · watermarked with ${brand.companyOrApp} and your name · ${canDl ? "print and screenshots are not allowed · you can download (Super Admin / Policy Owner)" : "download, print and screenshots are not allowed"}`}>Read-only · watermarked · {canDl ? "no print / screenshots" : "no download, print or screenshots"}{pages ? ` · ${pages} page${pages > 1 ? "s" : ""}` : ""}</span>
         <div className="ml-auto flex gap-1">{canDl && <a href={`${src}${src.includes("?") ? "&" : "?"}download=1`} className="inline-flex items-center gap-1 rounded px-2 h-6 text-xs font-medium text-primary hover:bg-muted" title="Only the Super Admin and the Policy Owner role can download (recorded in the audit log)" data-testid="policy-pdf-download"><Download className="w-3.5 h-3.5" />Download PDF</a>}<Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => setScale(s => Math.max(0.6, +(s - 0.2).toFixed(1)))} aria-label="Zoom out"><ZoomOut className="w-3.5 h-3.5" /></Button>
-          <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => setScale(s => Math.min(2.4, +(s + 0.2).toFixed(1)))} aria-label="Zoom in"><ZoomIn className="w-3.5 h-3.5" /></Button></div>
+          <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => setScale(s => Math.min(2.4, +(s + 0.2).toFixed(1)))} aria-label="Zoom in"><ZoomIn className="w-3.5 h-3.5" /></Button>
+          <Button size="sm" variant="ghost" className="h-6 px-2 gap-1 text-xs" onClick={toggleFull} title={full ? "Exit full screen (Esc)" : "Read in full screen"} data-testid="policy-pdf-full">{full ? <><Minimize2 className="w-3.5 h-3.5" />Exit full screen</> : <><Maximize2 className="w-3.5 h-3.5" />Full screen</>}</Button></div>
       </div>
-      <div className="overflow-auto p-3" style={{ height }}>
+      <div className="overflow-auto p-3 flex-1" style={{ height: full ? undefined : height }}>
         {loading && <div className="flex items-center gap-2 text-sm text-muted-foreground p-4"><Loader2 className="w-4 h-4 animate-spin" />Opening document…</div>}
         {err && <div className="text-sm text-red-600 p-4">{err}</div>}
         <div ref={box} className={hidden ? "blur-xl" : ""} style={{ transition: "filter .1s" }} />
       </div>
-      {hidden && <div className="absolute inset-0 top-8 flex flex-col items-center justify-center gap-2 bg-background/70 text-sm text-muted-foreground"><EyeOff className="w-6 h-6" />Document hidden while IT Hub is not in focus. Click here to continue reading.</div>}
+      {hidden && <div onClick={() => setHidden(false)} className="absolute inset-0 top-8 cursor-pointer flex flex-col items-center justify-center gap-2 bg-background/70 text-sm text-muted-foreground"><EyeOff className="w-6 h-6" />Document hidden while IT Hub is not in focus. Click here to continue reading.</div>}
     </div>
   );
 }

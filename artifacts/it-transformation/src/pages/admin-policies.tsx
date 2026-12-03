@@ -17,6 +17,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { SearchMulti, EmployeePicker } from "@/components/search-select";
 import { PolicyPdfViewer } from "@/components/policy-pdf-viewer";
 import { PolicySupportingFiles, SupportingFileSettings } from "@/components/policy-files";
+import { PolicySummary } from "@/components/policy-summary";
 import { uploadFile } from "@/components/compliance-shared";
 import { useAuth } from "@/contexts/auth-context";
 import { FileText, Eye, Mail , Paperclip } from "lucide-react";
@@ -44,7 +45,7 @@ export default function AdminPolicies() {
   const refresh = () => qc.invalidateQueries({ queryKey: ["policies"] });
   async function act(p: any, path: string, body: any, ok: string) {
     try { await apiFetch(`/policies/${p.id}/${path}`, { method: "POST", body: JSON.stringify(body || {}) }); toast({ title: ok }); refresh(); }
-    catch (e: any) { toast({ title: "Could not do that", description: e.message, variant: "destructive" }); }
+    catch (e: any) { if (!e?.cancelled) toast({ title: "Could not do that", description: e.message, variant: "destructive" }); }
   }
   async function retire(p: any) {
     const r = await reasonDialog(`Retire "${p.title}"? It disappears from users' lists for good (you can restore it later). All versions and acceptance records are kept.`, { title: "Retire policy", confirmText: "Retire", label: "Reason (optional)", minLength: 0, destructive: true });
@@ -79,29 +80,32 @@ export default function AdminPolicies() {
       </div>
       <Card><CardContent className="p-0 overflow-x-auto">
         <table className="w-full text-sm">
-          <thead><tr className="text-left text-[11px] uppercase tracking-wider text-muted-foreground border-b"><th className="p-3 font-semibold">Policy</th><th className="p-3 font-semibold">Type</th><th className="p-3 font-semibold">Who</th><th className="p-3 font-semibold">Acceptance</th><th className="p-3 font-semibold">Status</th><th className="p-3 font-semibold text-right">Actions</th></tr></thead>
+          <thead><tr className="text-left text-[11px] uppercase tracking-wider text-muted-foreground border-b"><th className="p-3 font-semibold min-w-[260px]">Policy</th><th className="p-3 font-semibold min-w-[150px]">Type</th><th className="p-3 font-semibold min-w-[130px]">Who</th><th className="p-3 font-semibold">Acceptance</th><th className="p-3 font-semibold">Status</th><th className="p-3 font-semibold text-right w-[1%] whitespace-nowrap">Actions</th></tr></thead>
           <tbody>
             {isLoading && <tr><td colSpan={6} className="p-8 text-center text-muted-foreground">Loading…</td></tr>}
             {visible.map((p: any) => { const st = p.stats; const pct = st?.audience ? Math.round(st.accepted / st.audience * 100) : 0; return (
               <tr key={p.id} className="border-b last:border-0">
-                <td className="p-3"><div className="font-medium flex items-center gap-1.5"><button className="text-left hover:underline" onClick={() => setViewPol(p)}>{p.title}</button>{p.document && <button title={`View ${p.document.name}`} className="text-primary" onClick={() => setViewDoc({ p, draft: !p.publishedDocumentId || p.unpublishedChanges })}><FileText className="w-3.5 h-3.5" /></button>}</div>
-                  <div className="text-xs text-muted-foreground">{p.code}{p.version ? ` · latest v${p.version} · published ${fmtDate(p.publishedAt)}` : " · draft"}{p.systemKey ? " · built-in" : ""} · updated {fmtDateTime(p.updatedAt)}</div>
-                  {p.unpublishedChanges && <div className="text-[11px] text-amber-700 dark:text-amber-300">Edited — publish a new version for users to accept</div>}</td>
-                <td className="p-3 text-xs"><span className={cn("px-2 py-0.5 rounded-full font-semibold", p.requirement === "Mandatory" ? "bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-300" : p.requirement === "Optional" ? "bg-blue-50 text-blue-700 dark:bg-blue-900/20 dark:text-blue-300" : "bg-muted")}>{p.requirement}</span><div className="text-muted-foreground mt-0.5">{p.category}{p.requirement === "Mandatory" ? (p.blockAccess ? ` · access halted ${p.dueDays ? `after ${p.dueDays} days` : "immediately"}` : ` · ${p.dueDays} days, reminders only`) : ""}</div></td>
-                <td className="p-3 text-xs">{audText(p.audience, deptLabel)}</td>
-                <td className="p-3 text-xs min-w-[180px]">{st ? <><div className="flex justify-between"><span>{st.accepted} of {st.audience} accepted</span><span className="font-semibold">{pct}%</span></div>
+                <td className="p-3 align-top min-w-[260px] max-w-[380px]"><div className="font-medium flex items-start gap-1.5 leading-snug"><button className="text-left hover:underline" onClick={() => setViewPol(p)}>{p.title}</button>{p.document && <button title={`View ${p.document.name}`} className="text-primary" onClick={() => setViewDoc({ p, draft: !p.publishedDocumentId || p.unpublishedChanges })}><FileText className="w-3.5 h-3.5" /></button>}</div>
+                  <div className="text-xs text-muted-foreground mt-0.5">{p.code}{p.version ? ` · v${p.version}` : " · draft"}{p.systemKey ? " · built-in" : ""}{p.version ? ` · published ${fmtDate(p.publishedAt)}` : ""}</div>
+                  <div className="text-[11px] text-muted-foreground">Updated {fmtDateTime(p.updatedAt)}</div>
+                  {p.unpublishedChanges && <div className="mt-1 inline-flex rounded bg-amber-50 dark:bg-amber-900/20 px-1.5 py-0.5 text-[11px] text-amber-700 dark:text-amber-300">Edited — publish a new version for users to accept</div>}</td>
+                <td className="p-3 text-xs align-top min-w-[150px]"><span className={cn("inline-block px-2 py-0.5 rounded-full font-semibold", p.requirement === "Mandatory" ? "bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-300" : p.requirement === "Optional" ? "bg-blue-50 text-blue-700 dark:bg-blue-900/20 dark:text-blue-300" : "bg-muted")}>{p.requirement}</span><div className="text-muted-foreground mt-0.5">{p.category}{p.requirement === "Mandatory" ? (p.blockAccess ? ` · access halted ${p.dueDays ? `after ${p.dueDays} days` : "immediately"}` : ` · ${p.dueDays} days, reminders only`) : ""}</div></td>
+                <td className="p-3 text-xs align-top">{p.readAudience && JSON.stringify(p.readAudience) !== JSON.stringify(p.audience) ? <><div><span className="text-muted-foreground">Read:</span> {audText(p.readAudience, deptLabel)}</div><div><span className="text-muted-foreground">Accept:</span> {audText(p.audience, deptLabel)}</div></> : audText(p.audience, deptLabel)}</td>
+                <td className="p-3 text-xs align-top min-w-[190px]">{st ? <><div className="flex justify-between"><span>{st.accepted} of {st.audience} accepted</span><span className="font-semibold">{pct}%</span></div>
                   <div className="h-1.5 rounded-full bg-muted overflow-hidden mt-1"><div className="h-full bg-emerald-500" style={{ width: `${pct}%` }} /></div>
-                  <div className="text-muted-foreground mt-0.5">{st.pending} pending{st.declined ? ` · ${st.declined} declined` : ""}{st.overdue ? <span className="text-red-600"> · {st.overdue} access halted</span> : ""}</div></> : <span className="text-muted-foreground">—</span>}</td>
-                <td className="p-3 text-xs"><StatusBadge p={p} />{p.statusNote && <div className="text-muted-foreground mt-0.5 max-w-[180px] truncate" title={p.statusNote}>{p.statusNote}</div>}
+                  <div className="text-muted-foreground mt-0.5">{st.pending} pending{st.declined ? ` · ${st.declined} declined` : ""}{st.overdue ? <span className="text-red-600"> · {st.overdue} access halted</span> : ""}</div>
+                  <div className="text-muted-foreground">{st.readers ?? st.audience} can read · {st.opened ?? 0} opened{st.readOnly ? ` · ${st.readOnly} read only` : ""}</div></> : <span className="text-muted-foreground">—</span>}</td>
+                <td className="p-3 text-xs align-top min-w-[140px]"><StatusBadge p={p} />{p.statusNote && <div className="text-muted-foreground mt-0.5 max-w-[180px] truncate" title={p.statusNote}>{p.statusNote}</div>}
                   {p.status === "Published" && p.requirement === "Mandatory" && p.dueAt && <div className="text-muted-foreground mt-0.5">accept by {fmtDate(p.dueAt)}</div>}</td>
-                <td className="p-3 text-right whitespace-nowrap"><Button size="sm" variant="ghost" title="View policy" aria-label="View policy" onClick={() => setViewPol(p)}><Eye className="w-4 h-4" /></Button>{!canWrite ? <>{p.version > 0 && <Button size="sm" variant="ghost" title="Who accepted" onClick={() => setReport(p)}><Users className="w-4 h-4" /></Button>}{p.version > 0 && <Button size="sm" variant="ghost" title="Version history" onClick={() => setHistory(p)}><History className="w-4 h-4" /></Button>}</> : <>
+                <td className="p-3 align-top"><div className="flex items-center justify-end gap-0.5 [&_button]:h-8 [&_button]:px-2"><Button size="sm" variant="ghost" title="View policy" aria-label="View policy" onClick={() => setViewPol(p)}><Eye className="w-4 h-4" /></Button>{!canWrite ? <>{p.version > 0 && <Button size="sm" variant="ghost" title="Who accepted" onClick={() => setReport(p)}><Users className="w-4 h-4" /></Button>}{p.version > 0 && <Button size="sm" variant="ghost" title="Version history" onClick={() => setHistory(p)}><History className="w-4 h-4" /></Button>}</> : <>
                   {p.status !== "Retired" && <Button size="sm" variant="ghost" title="Edit" onClick={() => setEdit(p)}><Edit className="w-4 h-4" /></Button>}
-                  {p.status !== "Retired" && (p.version === 0 || p.unpublishedChanges) && <Button size="sm" variant="outline" className="gap-1" onClick={() => setPublish(p)}><Send className="w-3.5 h-3.5" />Publish</Button>}
-                  {p.version > 0 && <Button size="sm" variant="ghost" title="Who accepted" onClick={() => setReport(p)}><Users className="w-4 h-4" /></Button>}
-                  {p.status === "Published" && <Button size="sm" variant="ghost" title="Resend / remind" onClick={() => setResend(p)}><BellRing className="w-4 h-4" /></Button>}
-                  {p.version > 0 && <Button size="sm" variant="ghost" title="Version history" onClick={() => setHistory(p)}><History className="w-4 h-4" /></Button>}
+                  {p.status !== "Retired" && (p.version === 0 || p.unpublishedChanges) && <Button size="sm" variant="ghost" title={p.version === 0 ? "Publish" : "Publish new version"} aria-label="Publish" className="text-amber-600 hover:text-amber-700" onClick={() => setPublish(p)} data-testid={`publish-${p.id}`}><Send className="w-4 h-4" /></Button>}
                   <DropdownMenu><DropdownMenuTrigger asChild><Button size="sm" variant="ghost" title="More actions" aria-label="More actions"><MoreHorizontal className="w-4 h-4" /></Button></DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-60">
+                      {p.version > 0 && <DropdownMenuItem onClick={() => setReport(p)}><Users className="w-4 h-4 mr-2" />Who accepted</DropdownMenuItem>}
+                      {p.status === "Published" && <DropdownMenuItem onClick={() => setResend(p)}><BellRing className="w-4 h-4 mr-2" />Resend / remind</DropdownMenuItem>}
+                      {p.version > 0 && <DropdownMenuItem onClick={() => setHistory(p)}><History className="w-4 h-4 mr-2" />Version history</DropdownMenuItem>}
+                      {p.version > 0 && <DropdownMenuSeparator />}
                       {p.status === "Published" && <DropdownMenuItem onClick={() => deactivate(p)}><PauseCircle className="w-4 h-4 mr-2" />Deactivate (pause)</DropdownMenuItem>}
                       {p.status === "Inactive" && <DropdownMenuItem onClick={() => setActivate(p)}><PlayCircle className="w-4 h-4 mr-2" />Activate again</DropdownMenuItem>}
                       {p.status === "Published" && <DropdownMenuItem onClick={() => setResend({ ...p, preset: "reaccept" })}><RotateCcw className="w-4 h-4 mr-2" />Ask everyone to accept again</DropdownMenuItem>}
@@ -111,7 +115,7 @@ export default function AdminPolicies() {
                       {p.status === "Retired" && <DropdownMenuItem onClick={() => act(p, "unretire", {}, "Restored")}><ArchiveRestore className="w-4 h-4 mr-2" />Restore from retired</DropdownMenuItem>}
                       {p.status !== "Retired" && !p.systemKey && p.version > 0 && <><DropdownMenuSeparator /><DropdownMenuItem className="text-red-600" onClick={() => retire(p)}><Archive className="w-4 h-4 mr-2" />Retire</DropdownMenuItem></>}
                     </DropdownMenuContent></DropdownMenu></>}
-                </td>
+                </div></td>
               </tr>); })}
             {!isLoading && !visible.length && <tr><td colSpan={6} className="p-8 text-center text-muted-foreground">{list.length ? "Nothing in this view — change the filter." : "No policies yet."}</td></tr>}
           </tbody>
@@ -127,9 +131,10 @@ export default function AdminPolicies() {
         <DialogHeader><DialogTitle>{viewPol.title}</DialogTitle><DialogDescription>{viewPol.code} · {viewPol.category} · {viewPol.requirement} · {viewPol.version ? `version ${viewPol.version}, published ${fmtDate(viewPol.publishedAt)}` : "draft — not published"}{viewPol.unpublishedChanges ? " · has unpublished changes (shown below)" : ""}</DialogDescription></DialogHeader>
         <div className="grid sm:grid-cols-3 gap-2 text-xs">
           <div className="rounded-md border p-2"><div className="text-muted-foreground">Status</div><div className="font-semibold mt-0.5"><StatusBadge p={viewPol} /></div></div>
+          <div className="rounded-md border p-2"><div className="text-muted-foreground">Who can read</div><div className="font-medium mt-0.5">{audText(viewPol.readAudience || viewPol.audience, deptLabel)}</div></div>
           <div className="rounded-md border p-2"><div className="text-muted-foreground">Who must accept</div><div className="font-medium mt-0.5">{audText(viewPol.audience, deptLabel)}</div></div>
-          <div className="rounded-md border p-2"><div className="text-muted-foreground">Acceptance</div><div className="font-medium mt-0.5">{viewPol.stats ? `${viewPol.stats.accepted} of ${viewPol.stats.audience} accepted · ${viewPol.stats.pending} pending` : "—"}</div></div>
         </div>
+        {viewPol.version > 0 && <div className="rounded-lg border p-3"><PolicySummary policyId={viewPol.id} /></div>}
         {viewPol.body && <div className="whitespace-pre-wrap text-sm leading-relaxed border rounded-lg p-3 bg-muted/30 max-h-[35vh] overflow-y-auto">{viewPol.body}</div>}
         {viewPol.document && <PolicyPdfViewer src={!viewPol.publishedDocumentId || viewPol.unpublishedChanges ? `/api/policies/${viewPol.id}/document?draft=1` : `/api/policies/${viewPol.id}/document?version=${viewPol.version}`} height="60vh" />}
         {!viewPol.body && !viewPol.document && <div className="text-sm text-muted-foreground">No text or PDF yet.</div>}
@@ -144,28 +149,66 @@ export default function AdminPolicies() {
   );
 }
 
+/** 2.30: one audience — everyone, or roles / departments / user types / named employees */
+function AudiencePicker({ title, hint, value, onChange, roles, depts, agent, testId }: { title: string; hint: string; value: any; onChange: (v: any) => void; roles: any[]; depts: any[]; agent?: boolean; testId: string }) {
+  const a = value || { all: true }; const setA = (k: string, v: any) => onChange({ ...a, [k]: v });
+  return (
+    <div className="space-y-2 rounded-lg border p-3" data-testid={testId}>
+      <div><div className="text-xs font-medium">{title}</div><div className="text-[11px] text-muted-foreground">{hint}</div></div>
+      <div className="flex flex-wrap gap-4">
+        <label className="flex items-center gap-2 text-sm"><input type="radio" checked={!!a.all} onChange={() => onChange({ all: true })} data-testid={`${testId}-all`} />Everyone using IT Hub</label>
+        <label className="flex items-center gap-2 text-sm"><input type="radio" checked={!a.all} onChange={() => onChange({ all: false, roles: [], departments: [], userTypes: [], users: [], ...(agent ? { agentUsers: true } : {}) })} data-testid={`${testId}-custom`} />Custom selection</label>
+      </div>
+      {!a.all && <div className="pl-6 space-y-2">
+        <div className="space-y-1"><div className="text-[11px] text-muted-foreground">Roles</div><div className="flex flex-wrap gap-1">{roles.map((r: any) => { const on = (a.roles || []).includes(r.id); return <button key={r.id} type="button" onClick={() => setA("roles", on ? a.roles.filter((x: number) => x !== r.id) : [...(a.roles || []), r.id])} className={cn("px-2 py-1 rounded border text-xs", on ? "bg-primary text-primary-foreground border-primary" : "text-muted-foreground")}>{r.name}</button>; })}</div></div>
+        <div className="space-y-1"><div className="text-[11px] text-muted-foreground">Departments</div><SearchMulti testId={`${testId}-dept`} options={depts.map((d: any) => ({ value: d.key, label: d.label }))} value={a.departments || []} onChange={v => setA("departments", v)} placeholder="Add department…" /></div>
+        <div className="space-y-1"><div className="text-[11px] text-muted-foreground">Selected employees (added one by one)</div><EmployeePicker value={a.users || []} onChange={v => setA("users", v)} /></div>
+        <div className="flex gap-3 text-sm">{["internal", "external"].map(t => <label key={t} className="flex items-center gap-1.5"><input type="checkbox" checked={(a.userTypes || []).includes(t)} onChange={e => setA("userTypes", e.target.checked ? [...(a.userTypes || []), t] : (a.userTypes || []).filter((x: string) => x !== t))} />{t === "internal" ? "All internal staff" : "All external users"}</label>)}</div>
+        {agent && <label className="flex items-center gap-1.5 text-sm"><input type="checkbox" checked={!!a.agentUsers} onChange={e => setA("agentUsers", e.target.checked)} />Employees given a device agent key</label>}
+      </div>}
+    </div>
+  );
+}
+
 function EditDialog({ p, onClose, onDone }: { p: any; onClose: () => void; onDone: () => void }) {
   const { toast } = useToast();
   const { data: roles = [] } = useQuery({ queryKey: ["roles"], queryFn: () => apiFetch<any>("/roles").then((r: any) => Array.isArray(r) ? r : r.roles || []) });
   const { data: depts = [] } = useDepartments();
   const [pdf, setPdf] = useState<File | null>(null); const [removeDoc, setRemoveDoc] = useState(false); const [preview, setPreview] = useState(false);
-  const [f, setF] = useState<any>({ ...p, audience: p.audience || { all: true } }); const [busy, setBusy] = useState(false);
+  const [f, setF] = useState<any>({ ...p, audience: p.audience || { all: true }, readAudience: p.readAudience || (p.id ? (p.audience || { all: true }) : { all: true }) }); const [busy, setBusy] = useState(false);
   const set = (k: string, v: any) => setF((x: any) => ({ ...x, [k]: v })); const setA = (k: string, v: any) => setF((x: any) => ({ ...x, audience: { ...x.audience, [k]: v } }));
   const a = f.audience;
+  const ra = f.readAudience || { all: true };
+  // 2.28 (ITH-222): ask first with a readable summary (file names, not storage paths), upload only after Confirm; Cancel changes nothing
+  function summary() {
+    const rows: { field: string; old?: string; new: string }[] = []; const isNew = !p.id;
+    const add = (field: string, o: any, n: any) => { if (isNew) { if (n !== undefined && n !== null && n !== "") rows.push({ field, new: String(n) }); } else if (String(o ?? "") !== String(n ?? "")) rows.push({ field, old: String(o ?? "—"), new: String(n ?? "—") }); };
+    add("Title", p.title, f.title); add("Type", p.category, f.category); add("Acceptance", p.requirement, f.requirement);
+    if (f.requirement === "Mandatory") { add("Days to accept", p.dueDays, Number(f.dueDays)); add("Halt IT Hub access", p.blockAccess === false ? "No" : p.id ? "Yes" : undefined, f.blockAccess !== false ? "Yes" : "No"); }
+    if ((p.body || "") !== (f.body || "")) rows.push({ field: "Text", ...(isNew ? {} : { old: p.body ? `${String(p.body).length} characters` : "—" }), new: f.body ? `${String(f.body).length} characters` : "—" });
+    if (pdf) rows.push({ field: "Policy PDF", ...(isNew ? {} : { old: p.document?.name || "—" }), new: `${pdf.name} (${pdf.size < 1048576 ? Math.max(1, Math.round(pdf.size / 1024)) + " KB" : (pdf.size / 1048576).toFixed(1) + " MB"})` });
+    else if (removeDoc) rows.push({ field: "Policy PDF", old: p.document?.name || "—", new: "Removed" });
+    const oldRead = p.readAudience || (p.id ? p.audience : null) || { all: true };
+    if (JSON.stringify(oldRead) !== JSON.stringify(ra) || isNew) rows.push({ field: "Who can read", ...(isNew ? {} : { old: audText(oldRead, (k: string) => k) }), new: audText(ra, (k: string) => k) });
+    if (JSON.stringify(p.audience || { all: true }) !== JSON.stringify(a)) rows.push({ field: "Who must accept", ...(isNew ? {} : { old: audText(p.audience || { all: true }, (k: string) => k) }), new: audText(a, (k: string) => k) });
+    return rows;
+  }
   async function save() {
+    if (pdf && !/\.pdf$/i.test(pdf.name)) { toast({ title: "Only PDF files can be attached", variant: "destructive" }); return; }
+    if (pdf && pdf.size > 20 * 1024 * 1024) { toast({ title: "The PDF is larger than 20 MB", variant: "destructive" }); return; }
+    const rows = summary();
+    const head = p.id ? `Save changes to ${p.code} “${f.title || p.title}”?${p.version > 0 ? `\nUsers stay on version ${p.version} until you publish (audience, days and halt-access apply at once).` : ""}` : `Save “${f.title || "new policy"}” as a draft?`;
+    if (!await confirmDialog(rows.length ? head : `${head}\nNothing has changed.`, { title: p.id ? "Save policy" : "Save draft", confirmText: "Save", rows })) return;   // Cancel: stay in the form, nothing changed
     setBusy(true);
     try {
       let documentPath: string | undefined;
-      if (pdf) {
-        if (!/\.pdf$/i.test(pdf.name)) throw new Error("Only PDF files can be attached");
-        if (pdf.size > 20 * 1024 * 1024) throw new Error("The PDF is larger than 20 MB");
-        documentPath = (await uploadFile(pdf)).objectPath;
-      }
-      const body = { title: f.title, body: f.body, category: f.category, requirement: f.requirement, dueDays: Number(f.dueDays), audience: a, allowWithdraw: f.allowWithdraw, push: f.push, blockAccess: f.blockAccess !== false, documentPath, removeDocument: removeDoc && !pdf ? true : undefined };
-      if (p.id) { const r = await apiFetch<any>(`/policies/${p.id}`, { method: "PATCH", body: JSON.stringify(body) }); toast({ title: "Saved", description: r.note }); }
-      else { await apiFetch("/policies", { method: "POST", body: JSON.stringify(body) }); toast({ title: "Draft saved — publish it when ready" }); }
+      if (pdf) documentPath = (await uploadFile(pdf)).objectPath;
+      const body = { title: f.title, body: f.body, category: f.category, requirement: f.requirement, dueDays: Number(f.dueDays), audience: a, allowWithdraw: f.allowWithdraw, push: f.push, blockAccess: f.blockAccess !== false, documentPath, removeDocument: removeDoc && !pdf ? true : undefined, readAudience: ra };
+      const H = { "X-No-Confirm": "1" };
+      if (p.id) { const r = await apiFetch<any>(`/policies/${p.id}`, { method: "PATCH", headers: H, body: JSON.stringify(body) }); toast({ title: "Saved", description: r.note }); }
+      else { await apiFetch("/policies", { method: "POST", headers: H, body: JSON.stringify(body) }); toast({ title: "Draft saved — publish it when ready" }); }
       onDone(); onClose();
-    } catch (e: any) { toast({ title: "Could not save", description: e.message, variant: "destructive" }); } finally { setBusy(false); }
+    } catch (e: any) { if (!e?.cancelled) toast({ title: "Could not save", description: e.message, variant: "destructive" }); } finally { setBusy(false); }
   }
   return (
     <Dialog open onOpenChange={o => !o && !busy && onClose()}><DialogContent className="max-w-2xl max-h-[92vh] overflow-y-auto">
@@ -195,18 +238,10 @@ function EditDialog({ p, onClose, onDone }: { p: any; onClose: () => void; onDon
           <div className="text-[11px] text-muted-foreground">Users read it inside IT Hub only: read-only, watermarked with their name, no download or print. Each published version keeps its own PDF.</div>
         </div>
         {p.id ? <PolicySupportingFiles policyId={p.id} edit /> : <div className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">Supporting files (Word, Excel, forms, images …) can be added after the draft is saved.</div>}
-        <div className="space-y-2 rounded-lg border p-3">
-          <div className="text-xs font-medium">Who must accept</div>
-          <label className="flex items-center gap-2 text-sm"><input type="radio" checked={!!a.all} onChange={() => set("audience", { all: true })} />Everyone using IT Hub</label>
-          <label className="flex items-center gap-2 text-sm"><input type="radio" checked={!a.all} onChange={() => set("audience", { all: false, roles: [], departments: [], userTypes: [], users: [], ...(p.systemKey === "device_agent" ? { agentUsers: true } : {}) })} />Selected groups</label>
-          {!a.all && <div className="pl-6 space-y-2">
-            <div className="flex flex-wrap gap-1">{roles.map((r: any) => { const on = (a.roles || []).includes(r.id); return <button key={r.id} type="button" onClick={() => setA("roles", on ? a.roles.filter((x: number) => x !== r.id) : [...(a.roles || []), r.id])} className={cn("px-2 py-1 rounded border text-xs", on ? "bg-primary text-primary-foreground border-primary" : "text-muted-foreground")}>{r.name}</button>; })}</div>
-            <div className="space-y-1"><div className="text-[11px] text-muted-foreground">Departments</div><SearchMulti testId="dept-multi" options={depts.map((d: any) => ({ value: d.key, label: d.label }))} value={a.departments || []} onChange={v => setA("departments", v)} placeholder="Add department…" /></div>
-            <div className="space-y-1"><div className="text-[11px] text-muted-foreground">Selected employees (added one by one)</div><EmployeePicker value={a.users || []} onChange={v => setA("users", v)} /></div>
-            <div className="flex gap-3 text-sm">{["internal", "external"].map(t => <label key={t} className="flex items-center gap-1.5"><input type="checkbox" checked={(a.userTypes || []).includes(t)} onChange={e => setA("userTypes", e.target.checked ? [...(a.userTypes || []), t] : a.userTypes.filter((x: string) => x !== t))} />{t === "internal" ? "All internal staff" : "All external users"}</label>)}</div>
-            {p.systemKey === "device_agent" && <label className="flex items-center gap-1.5 text-sm"><input type="checkbox" checked={!!a.agentUsers} onChange={e => setA("agentUsers", e.target.checked)} />Employees given a device agent key</label>}
-          </div>}
-        </div>
+        {/* 2.30 (ITH-224): who can read and who must accept — each everyone or a custom selection */}
+        <AudiencePicker title="Who can read" hint="They see it in My Policies and can read the text, PDF and supporting files." value={ra} onChange={v => set("readAudience", v)} roles={roles} depts={depts} agent={p.systemKey === "device_agent"} testId="aud-read" />
+        <AudiencePicker title="Who must accept" hint={`Only these people get the accept pop-up, the deadline${f.requirement === "Mandatory" && f.blockAccess !== false ? ", access halt" : ""} and reminders. Everyone else who can read sees it “for information” (optional Mark as read).`} value={a} onChange={v => set("audience", v)} roles={roles} depts={depts} agent={p.systemKey === "device_agent"} testId="aud-accept" />
+        {a.all && !ra.all && <div className="text-[11px] text-amber-700 dark:text-amber-300 -mt-1">Everyone must accept, so everyone can read it.</div>}
         <div className="flex flex-wrap gap-5 text-sm">
           {f.requirement === "Optional" && <label className="flex items-center gap-2"><Switch checked={!!f.allowWithdraw} onCheckedChange={v => set("allowWithdraw", v)} />Users can withdraw consent</label>}
           <label className="flex items-center gap-2"><Switch checked={!!f.push} onCheckedChange={v => set("push", v)} />Notify on publish (in-app, email, push)</label>
@@ -222,7 +257,7 @@ function PublishDialog({ p, onClose, onDone }: { p: any; onClose: () => void; on
   async function go() {
     setBusy(true);
     try { const r = await apiFetch<any>(`/policies/${p.id}/publish`, { method: "POST", body: JSON.stringify({ changeNote: note.trim() || undefined }) }); toast({ title: `Published version ${r.version}`, description: r.notified ? `${r.notified} people notified` : undefined }); onDone(); onClose(); }
-    catch (e: any) { toast({ title: "Could not publish", description: e.message, variant: "destructive" }); } finally { setBusy(false); }
+    catch (e: any) { if (!e?.cancelled) toast({ title: "Could not publish", description: e.message, variant: "destructive" }); } finally { setBusy(false); }
   }
   return (
     <Dialog open onOpenChange={o => !o && !busy && onClose()}><DialogContent className="max-w-md">
@@ -280,7 +315,7 @@ function ResendDialog({ p, onClose, onDone }: { p: any; onClose: () => void; onD
     try {
       const r = await apiFetch<any>(`/policies/${p.id}/resend`, { method: "POST", body: JSON.stringify({ scope: mode === "pending" ? "pending" : "all", reaccept: mode === "reaccept", changeNote: note.trim() || undefined, message: msg.trim() || undefined, restartClock: mode !== "reaccept" && restart }) });
       toast({ title: mode === "reaccept" ? `Version ${r.version} published — everyone must accept again` : `Sent to ${r.notified} people`, description: mode === "reaccept" ? `${r.notified} people notified` : undefined }); onDone(); onClose();
-    } catch (e: any) { toast({ title: "Could not send", description: e.message, variant: "destructive" }); } finally { setBusy(false); }
+    } catch (e: any) { if (!e?.cancelled) toast({ title: "Could not send", description: e.message, variant: "destructive" }); } finally { setBusy(false); }
   }
   const opt = (k: typeof mode, t: string, d: string) => <label className={cn("flex gap-2 rounded-lg border p-2.5 cursor-pointer text-sm", mode === k && "border-primary bg-primary/5")}><input type="radio" className="mt-1" checked={mode === k} onChange={() => setMode(k)} /><div><div className="font-medium">{t}</div><div className="text-xs text-muted-foreground">{d}</div></div></label>;
   return (
@@ -304,7 +339,7 @@ function ActivateDialog({ p, onClose, onDone }: { p: any; onClose: () => void; o
   async function go() {
     setBusy(true);
     try { const r = await apiFetch<any>(`/policies/${p.id}/activate`, { method: "POST", body: JSON.stringify({ restartClock: restart, notify }) }); toast({ title: "Activated", description: notify ? `${r.notified} people reminded` : undefined }); onDone(); onClose(); }
-    catch (e: any) { toast({ title: "Could not activate", description: e.message, variant: "destructive" }); } finally { setBusy(false); }
+    catch (e: any) { if (!e?.cancelled) toast({ title: "Could not activate", description: e.message, variant: "destructive" }); } finally { setBusy(false); }
   }
   return (
     <Dialog open onOpenChange={o => !o && !busy && onClose()}><DialogContent className="max-w-md">
@@ -343,7 +378,7 @@ function HistorySheet({ p, onClose, onDone }: { p: any; onClose: () => void; onD
   async function restore(ver: number) {
     if (!await confirmDialog(`Copy the text of version ${ver} into the working copy? Users stay on version ${p.version} until you publish it as version ${p.version + 1}.`, { title: "Restore version", confirmText: "Copy as changes" })) return;
     try { const r = await apiFetch<any>(`/policies/${p.id}/restore/${ver}`, { method: "POST" }); toast({ title: "Restored as unpublished changes", description: r.note }); onDone(); qc.invalidateQueries({ queryKey: ["policy-history", p.id] }); onClose(); }
-    catch (e: any) { toast({ title: "Could not restore", description: e.message, variant: "destructive" }); }
+    catch (e: any) { if (!e?.cancelled) toast({ title: "Could not restore", description: e.message, variant: "destructive" }); }
   }
   return (
     <Sheet open onOpenChange={o => !o && onClose()}><SheetContent className="w-full sm:max-w-[900px] overflow-y-auto">
