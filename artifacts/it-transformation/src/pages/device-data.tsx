@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from "react";
+import { downloadDailyReport } from "@/lib/daily-report";
+import React, { useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { Card, CardContent } from "@/components/ui/card";
@@ -9,6 +10,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/auth-context";
 import { apiFetch } from "@/lib/api";
+import { SearchSelect } from "@/components/search-select";
+import { PdfButton } from "@/components/pdf-button";
 import { fmtDate, fmtDateTime, fmtCell } from "@/lib/date";
 import { cn } from "@/lib/utils";
 import { hm } from "@/components/asset-health";
@@ -38,9 +41,13 @@ export default function DeviceData() {
   const [tab0, setTab] = useState<Tab>(() => (new URLSearchParams(window.location.search).get("tab") as Tab) || "usage");
   const tab: Tab = !isAdmin && (tab0 === "usage" || tab0 === "apps") ? "inventory" : tab0;   // ITH-074: usage is Super Admin only
   const [q, setQ] = useState(() => new URLSearchParams(window.location.search).get("q") || ""); const [term, setTerm] = useState(q);
-  const [from, setFrom] = useState(daysAgo(6)); const [to, setTo] = useState(today());
+  const [from, setFrom] = useState(daysAgo(6)); const [to, setTo] = useState(today()); const [dlBusy, setDlBusy] = useState(false); const { toast } = useToast();
   const [how, setHow] = useState(false);
   const go = () => setTerm(q.trim());
+  // 2.32 (ITH-227): employee filter (searchable) — applies to every tab and the daily report
+  const [emp, setEmp] = useState(() => new URLSearchParams(window.location.search).get("employeeId") || "");
+  const { data: peopleList = [] } = useQuery({ queryKey: ["asset-people"], queryFn: () => apiFetch<any[]>("/asset-people") });
+  const empName = (peopleList as any[]).find((p: any) => String(p.id) === emp)?.name;
   return (
     <div className="space-y-4">
       <div className="flex items-start justify-between gap-3 flex-wrap">
@@ -69,13 +76,19 @@ export default function DeviceData() {
         {tab !== "tracking" && <>
           <div className="relative flex-1 min-w-[240px]"><Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
             <Input className="pl-9" placeholder={tab === "software" ? "Software name, publisher or version…" : "Employee, emp code, computer, asset tag, Windows user…"} value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === "Enter" && go()} onBlur={go} /></div>
+          <div className="w-64 flex items-center gap-1" data-testid="emp-filter"><SearchSelect options={[{ value: "", label: "All employees" }, ...(peopleList as any[]).map((p: any) => ({ value: String(p.id), label: `${p.name}${p.employeeCode ? ` · ${p.employeeCode}` : ""}${p.department ? ` · ${p.department}` : ""}` }))]} value={emp} onChange={setEmp} placeholder="All employees" testId="emp-filter-select" />
+            {emp && <button type="button" className="text-xs text-muted-foreground hover:text-foreground px-1" onClick={() => setEmp("")} title="Show all employees">✕</button>}</div>
           {(tab === "usage" || tab === "apps") && <><Input type="date" className="w-40" value={from} max={to} onChange={e => setFrom(e.target.value)} /><span className="text-xs text-muted-foreground">to</span><Input type="date" className="w-40" value={to} min={from} max={today()} onChange={e => setTo(e.target.value)} /></>}
         </>}
       </div>
-      {tab === "usage" && <UsageTab q={term} from={from} to={to} />}
-      {tab === "apps" && <AppsTab q={term} from={from} to={to} />}
-      {tab === "inventory" && <InventoryTab q={term} />}
-      {tab === "software" && <SoftwareTab q={term} />}
+      {tab === "usage" && <div className="flex items-center gap-2 flex-wrap rounded-lg border bg-card px-3 py-2 text-xs" data-testid="daily-report-bar">
+        <span className="text-muted-foreground flex-1 min-w-[220px]">Daily report: one row per employee, Windows user, computer and day — first sign-in / activity, last sign-out / last active, active and idle time. Uses the dates and search above.</span>
+        <Button size="sm" className="gap-1.5" disabled={dlBusy} onClick={async () => { setDlBusy(true); try { const n = await downloadDailyReport({ from, to, q: term, employeeId: emp ? Number(emp) : undefined, title: empName ? `Daily sign-in and usage — ${empName}` : undefined }); toast({ title: `Daily report downloaded (${n} rows)` }); } catch (e: any) { toast({ title: "Download failed", description: e.message, variant: "destructive" }); } finally { setDlBusy(false); } }} data-testid="daily-report-download">{dlBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}Daily report (Excel)</Button>
+      </div>}
+      {tab === "usage" && <UsageTab q={term} from={from} to={to} emp={emp} />}
+      {tab === "apps" && <AppsTab q={term} from={from} to={to} emp={emp} />}
+      {tab === "inventory" && <InventoryTab q={term} emp={emp} />}
+      {tab === "software" && <SoftwareTab q={term} emp={emp} />}
       {tab === "tracking" && <TrackingTab canEdit={isAdmin} />}
     </div>
   );
@@ -92,18 +105,20 @@ function Table({ head, children, empty, loading }: { head: string[]; children: R
 const Emp = ({ r }: { r: any }) => r.employee ? <><div className="font-medium">{r.employeeCode || "—"} · {r.employee}</div><div className="text-muted-foreground">{r.department}</div></> : <span className="text-amber-700">Not assigned</span>;
 const Track = ({ l }: { l: string }) => l && l !== "standard" ? <span className={cn("px-1.5 rounded text-[10px] font-semibold", TRACK[l]?.tone)}>{TRACK[l]?.label}</span> : null;
 
-function UsageTab({ q, from, to }: { q: string; from: string; to: string }) {
-  const { data, isLoading } = useQuery({ queryKey: ["dd-usage", q, from, to], queryFn: () => apiFetch<any>(`/asset-agents/data/usage?${new URLSearchParams({ q, from, to })}`) });
+function UsageTab({ q, from, to, emp = "" }: { q: string; from: string; to: string; emp?: string }) {
+  const { data, isLoading } = useQuery({ queryKey: ["dd-usage", q, from, to, emp], queryFn: () => apiFetch<any>(`/asset-agents/data/usage?${new URLSearchParams({ q, from, to, ...(emp ? { employeeId: emp } : {}) })}`) });
   const rows: any[] = data?.rows || [];
   const people = useMemo(() => { const m = new Map<string, any>(); for (const r of rows) { const k = r.employeeId || r.windowsUser; const x = m.get(k) || { name: r.employee || r.windowsUser, code: r.employeeCode, active: 0, idle: 0, days: new Set() }; x.active += r.active; x.idle += r.idle; if (r.active > 0) x.days.add(r.day); m.set(k, x); } return [...m.values()].sort((a, b) => b.active - a.active); }, [rows]);
   const tot = rows.reduce((a, r) => a + r.active, 0);
-  return <div className="space-y-3">
+  const pdfRef = useRef<HTMLDivElement>(null); const [open, setOpen] = useState<any>(null);
+  return <div className="space-y-3 bg-background" ref={pdfRef}>
+    {open && <DayDetail row={open} onClose={() => setOpen(null)} />}
     <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
       {[["People", people.length], ["Active time", hm(tot)], ["Average per person-day", hm(people.reduce((a, p) => a + p.days.size, 0) ? tot / people.reduce((a, p) => a + p.days.size, 0) : 0)], ["Rows", rows.length]].map(([l, v]) => <Card key={l as string}><CardContent className="p-3"><div className="text-[11px] text-muted-foreground">{l}</div><div className="text-lg font-semibold">{v as any}</div></CardContent></Card>)}
     </div>
-    <div className="flex justify-end"><Button size="sm" variant="outline" className="gap-1" onClick={() => csv(rows.map(r => ({ ...r, activeHm: hm(r.active), idleHm: hm(r.idle) })), [["Day", "day"], ["Employee Code", "employeeCode"], ["Employee", "employee"], ["Department", "department"], ["Computer", "hostname"], ["Asset", "assetTag"], ["Windows user", "windowsUser"], ["First seen", "firstSeen"], ["Last seen", "lastSeen"], ["Active minutes", "active"], ["Active", "activeHm"], ["Idle minutes", "idle"], ["Top application", "topApp"], ["Tracking", "tracking"]], `device_usage_${from}_${to}.csv`)}><Download className="w-3.5 h-3.5" />CSV</Button></div>
+    <div className="flex justify-end gap-2 items-center"><span className="text-[11px] text-muted-foreground mr-auto">Click a row for the detailed day report.</span><PdfButton target={pdfRef} name={`Daily_usage_${from}_to_${to}`} title="Daily usage" subtitle={`${fmtDate(from)} to ${fmtDate(to)}${q ? ` · “${q}”` : ""} · ${rows.length} rows`} label="PDF" /><Button size="sm" variant="outline" className="gap-1" onClick={() => csv(rows.map(r => ({ ...r, activeHm: hm(r.active), idleHm: hm(r.idle) })), [["Day", "day"], ["Employee Code", "employeeCode"], ["Employee", "employee"], ["Department", "department"], ["Computer", "hostname"], ["Asset", "assetTag"], ["Windows user", "windowsUser"], ["First seen", "firstSeen"], ["Last seen", "lastSeen"], ["Active minutes", "active"], ["Active", "activeHm"], ["Idle minutes", "idle"], ["Top application", "topApp"], ["Tracking", "tracking"]], `device_usage_${from}_${to}.csv`)}><Download className="w-3.5 h-3.5" />CSV</Button></div>
     <Table loading={isLoading} empty={!rows.length} head={["Day", "Employee", "Computer", "Windows user", "First seen", "Last seen", "Active", "Idle", "Top application"]}>
-      {rows.map((r, i) => <tr key={i} className="border-b last:border-0 hover:bg-muted/30">
+      {rows.map((r, i) => <tr key={i} className="border-b last:border-0 hover:bg-muted/30 cursor-pointer" onClick={() => setOpen(r)} data-testid="usage-row" title="Open the detailed day report">
         <td className="p-2.5 whitespace-nowrap">{fmtDate(r.day)}</td><td className="p-2.5"><Emp r={r} /> <Track l={r.tracking} /></td>
         <td className="p-2.5"><div className="font-medium">{r.hostname}</div><div className="text-muted-foreground">{r.assetTag || "not linked"}</div></td>
         <td className="p-2.5">{r.windowsUser}</td><td className="p-2.5 whitespace-nowrap">{time(r.firstSeen)}</td><td className="p-2.5 whitespace-nowrap">{time(r.lastSeen)}</td>
@@ -112,14 +127,15 @@ function UsageTab({ q, from, to }: { q: string; from: string; to: string }) {
   </div>;
 }
 
-function AppsTab({ q, from, to }: { q: string; from: string; to: string }) {
+function AppsTab({ q, from, to, emp = "" }: { q: string; from: string; to: string; emp?: string }) {
   const [app, setApp] = useState("");
-  const { data, isLoading } = useQuery({ queryKey: ["dd-apps", q, from, to, app], queryFn: () => apiFetch<any>(`/asset-agents/data/apps?${new URLSearchParams({ q, from, to, app })}`) });
-  const rows: any[] = data?.rows || []; const max = Math.max(1, ...rows.map(r => r.mins));
-  return <div className="space-y-3">
+  const { data, isLoading } = useQuery({ queryKey: ["dd-apps", q, from, to, app, emp], queryFn: () => apiFetch<any>(`/asset-agents/data/apps?${new URLSearchParams({ q, from, to, app, ...(emp ? { employeeId: emp } : {}) })}`) });
+  const rows: any[] = data?.rows || []; const max = Math.max(1, ...rows.map(r => r.mins)); const pdfRef = useRef<HTMLDivElement>(null);
+  return <div className="space-y-3 bg-background" ref={pdfRef}>
     <div className="flex gap-2 items-center flex-wrap"><Input className="w-64" placeholder="Filter application, e.g. excel" value={app} onChange={e => setApp(e.target.value)} />
       <span className="text-xs text-muted-foreground">{q ? `For “${q}” · ` : ""}{hm(data?.totalActive)} active in total · application share is of that active time</span>
-      <Button size="sm" variant="outline" className="gap-1 ml-auto" onClick={() => csv(rows.map(r => ({ ...r, hours: (r.mins / 60).toFixed(1), share: data?.totalActive ? `${Math.round(r.mins / data.totalActive * 100)}%` : "" })), [["Application", "app"], ["Active minutes", "mins"], ["Hours", "hours"], ["Share of active time", "share"], ["People", "users"], ["Computers", "devices"], ["Days used", "days"], ["Who", "people"]], `applications_${from}_${to}.csv`)}><Download className="w-3.5 h-3.5" />CSV</Button></div>
+      <span className="ml-auto" /><PdfButton target={pdfRef} name={`Applications_${from}_to_${to}`} title="Applications used" subtitle={`${fmtDate(from)} to ${fmtDate(to)}${q ? ` · “${q}”` : ""}`} label="PDF" />
+      <Button size="sm" variant="outline" className="gap-1" onClick={() => csv(rows.map(r => ({ ...r, hours: (r.mins / 60).toFixed(1), share: data?.totalActive ? `${Math.round(r.mins / data.totalActive * 100)}%` : "" })), [["Application", "app"], ["Active minutes", "mins"], ["Hours", "hours"], ["Share of active time", "share"], ["People", "users"], ["Computers", "devices"], ["Days used", "days"], ["Who", "people"]], `applications_${from}_${to}.csv`)}><Download className="w-3.5 h-3.5" />CSV</Button></div>
     <Table loading={isLoading} empty={!rows.length} head={["Application", "Active time", "Share", "People", "Computers", "Days", "Who"]}>
       {rows.map(r => <tr key={r.app} className="border-b last:border-0 hover:bg-muted/30">
         <td className="p-2.5 font-medium">{r.app}</td>
@@ -130,8 +146,8 @@ function AppsTab({ q, from, to }: { q: string; from: string; to: string }) {
   </div>;
 }
 
-function InventoryTab({ q }: { q: string }) {
-  const { data, isLoading } = useQuery({ queryKey: ["dd-inv", q], queryFn: () => apiFetch<any>(`/asset-agents/data/inventory?${new URLSearchParams({ q })}`) });
+function InventoryTab({ q, emp = "" }: { q: string; emp?: string }) {
+  const { data, isLoading } = useQuery({ queryKey: ["dd-inv", q, emp], queryFn: () => apiFetch<any>(`/asset-agents/data/inventory?${new URLSearchParams({ q, ...(emp ? { employeeId: emp } : {}) })}`) });
   const rows: any[] = data?.rows || [];
   return <div className="space-y-3">
     <div className="flex justify-end"><Button size="sm" variant="outline" className="gap-1" onClick={() => csv(rows, [["Employee Code", "employeeCode"], ["Employee", "employee"], ["Computer", "hostname"], ["Asset", "assetTag"], ["Serial", "serial"], ["Make", "manufacturer"], ["Model", "model"], ["Type", "platform"], ["OS", "os"], ["OS version", "osVersion"], ["CPU", "cpu"], ["Memory GB", "memGb"], ["Disks", "disks"], ["Battery health %", "batteryPct"], ["Antivirus", "antivirus"], ["BitLocker", "bitlocker"], ["Last update", "lastPatch"], ["Uptime hours", "uptimeHours"], ["Last user", "lastUser"], ["IP", "ip"], ["Health", "health"], ["Last report", "lastSeenAt"], ["Agent", "agentVersion"], ["Tracking", "tracking"]], "device_inventory.csv")}><Download className="w-3.5 h-3.5" />CSV</Button></div>
@@ -148,9 +164,9 @@ function InventoryTab({ q }: { q: string }) {
   </div>;
 }
 
-function SoftwareTab({ q }: { q: string }) {
+function SoftwareTab({ q, emp = "" }: { q: string; emp?: string }) {
   const [who, setWho] = useState("");
-  const { data, isLoading } = useQuery({ queryKey: ["dd-sw", q, who], queryFn: () => apiFetch<any>(`/asset-agents/data/software?${new URLSearchParams({ q, who })}`) });
+  const { data, isLoading } = useQuery({ queryKey: ["dd-sw", q, who, emp], queryFn: () => apiFetch<any>(`/asset-agents/data/software?${new URLSearchParams({ q, who, ...(emp ? { employeeId: emp } : {}) })}`) });
   const rows: any[] = data?.rows || [];
   return <div className="space-y-3">
     <div className="flex gap-2 flex-wrap"><Input className="w-72" placeholder="Only on: employee, computer or asset…" value={who} onChange={e => setWho(e.target.value)} />
@@ -204,4 +220,48 @@ export function TrackingDialog({ init, onClose }: { init: any; onClose: () => vo
     </div>
     <DialogFooter><Button variant="outline" onClick={onClose} disabled={busy}>Cancel</Button><Button onClick={save} disabled={busy || !user || reason.trim().length < 10}>{busy && <Loader2 className="w-4 h-4 animate-spin mr-1" />}Save</Button></DialogFooter>
   </DialogContent></Dialog>;
+}
+
+/** 2.32 (ITH-228): one person-day in detail — timeline, first / last, active / idle, applications; PDF and CSV. */
+function DayDetail({ row, onClose }: { row: any; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const { data, isLoading, error } = useQuery({ queryKey: ["dd-day", row.agentId, row.day, row.windowsUser], queryFn: () => apiFetch<any>(`/asset-agents/data/day-detail?${new URLSearchParams({ agentId: String(row.agentId), day: row.day, user: row.windowsUser || "" })}`) });
+  const s = data?.summary; const d = data?.device;
+  const tone: Record<string, string> = { "Sign-in": "text-emerald-700", "Sign-out": "text-slate-600", "Failed sign-in": "text-red-600 font-semibold", Locked: "text-amber-700", Unlocked: "text-sky-700" };
+  const totalApp = Math.max(1, ...((data?.apps || []) as any[]).map((a: any) => a.mins));
+  function downloadCsv() {
+    const e = (v: any) => { const x = String(v ?? "").replace(/"/g, '""'); return /[,"\n]/.test(x) ? `"${x}"` : x; };
+    const lines = [[`Day report — ${d.employee || s.windowsUser} — ${d.hostname} — ${fmtDate(s.day)}`].map(e).join(","), `As on ${new Date().toLocaleString("en-GB", { timeZone: "Asia/Kolkata" })} IST`, "",
+      ["Day start", "First sign-in", "First activity", "Last sign-out", "Last active", "Day end", "Active", "Idle", "Sign-ins", "Failed sign-ins"].join(","),
+      [time(s.dayStart), time(s.firstSignIn), time(s.firstActive), time(s.lastSignOut), time(s.lastActive), time(s.dayEnd), hm(s.active ?? 0), hm(s.idle ?? 0), s.signIns, s.failedSignIns].map(e).join(","), "",
+      ["Time (IST)", "Event", "Windows user", "How", "From", "Reason"].join(","), ...data.events.map((x: any) => [time(x.at), x.event, x.user, x.how, x.source, x.reason].map(e).join(",")), "",
+      ["Application", "Active minutes"].join(","), ...data.apps.map((a: any) => [a.app, a.mins].map(e).join(","))];
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob(["\ufeff" + lines.join("\n")], { type: "text/csv" })), download: `Day_report_${(d.employeeCode || d.hostname)}_${s.day}.csv` }); a.click(); URL.revokeObjectURL(a.href);
+  }
+  return (
+    <Dialog open onOpenChange={o => !o && onClose()}><DialogContent className="max-w-3xl max-h-[92vh] overflow-y-auto" data-testid="day-detail">
+      <DialogHeader><DialogTitle>Day report — {row.employee || row.windowsUser} · {fmtDate(row.day)}</DialogTitle><DialogDescription>{row.hostname}{row.assetTag ? ` · ${row.assetTag}` : ""} · Windows user {row.windowsUser} · times in IST</DialogDescription></DialogHeader>
+      {isLoading && <div className="text-sm text-muted-foreground">Loading…</div>}
+      {error && <div className="text-sm text-red-600">{(error as Error).message}</div>}
+      {s && <>
+        <div className="flex justify-end gap-2"><PdfButton target={ref} name={`Day_report_${d.employeeCode || d.hostname}_${s.day}`} title={`Day report — ${d.employee || s.windowsUser} — ${fmtDate(s.day)}`} subtitle={`${d.hostname}${d.assetTag ? ` · ${d.assetTag}` : ""} · ${s.windowsUser || ""}`} label="PDF" />
+          <Button size="sm" variant="outline" className="gap-1" onClick={downloadCsv} data-testid="day-csv"><Download className="w-4 h-4" />CSV</Button></div>
+        <div ref={ref} className="space-y-4 bg-background p-1">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-sm">
+            {[["Day start", time(s.dayStart)], ["Day end", time(s.dayEnd)], ["Active", s.active === null ? "hidden" : hm(s.active)], ["Idle", s.idle === null ? "hidden" : hm(s.idle)],
+              ["First sign-in", time(s.firstSignIn)], ["Last sign-out", time(s.lastSignOut)], ["First activity", time(s.firstActive)], ["Last active", time(s.lastActive)]].map(([l, v]) =>
+              <div key={l} className="rounded-lg border px-3 py-2"><div className="text-[11px] text-muted-foreground">{l}</div><div className="font-semibold">{v || "—"}</div></div>)}
+          </div>
+          <div className="text-xs text-muted-foreground">{s.signIns} sign-in{s.signIns === 1 ? "" : "s"} (including unlocks with password) · {s.signOuts} sign-out{s.signOuts === 1 ? "" : "s"}{s.locks ? ` · ${s.locks} screen locks` : ""} · <span className={s.failedSignIns ? "text-red-600 font-semibold" : ""}>{s.failedSignIns} failed sign-in{s.failedSignIns === 1 ? "" : "s"}</span>{data.usageHidden ? " · active / idle time hidden (Data collection / exclusion list)" : ""}</div>
+          <section><h4 className="text-xs font-semibold mb-1.5">Timeline</h4>
+            {!data.events.length ? <div className="text-xs text-muted-foreground">No sign-in events recorded this day (agent 1.3.0 or later records them).</div> :
+            <div className="rounded-lg border divide-y text-xs">{data.events.map((x: any, i: number) => <div key={i} className="flex gap-3 px-3 py-1.5"><span className="font-mono w-12 shrink-0">{time(x.at)}</span><span className={cn("w-28 shrink-0", tone[x.event])}>{x.event}</span><span className="flex-1 min-w-0 truncate">{x.user}{x.how ? ` · ${x.how}` : ""}{x.source ? ` · from ${x.source}` : ""}{x.reason ? ` · ${x.reason}` : ""}</span></div>)}</div>}
+          </section>
+          {!data.usageHidden && !data.appsHidden && <section><h4 className="text-xs font-semibold mb-1.5">Applications (active time this day)</h4>
+            {!data.apps.length ? <div className="text-xs text-muted-foreground">No applications recorded.</div> : <div className="space-y-1">{data.apps.map((a: any) => <div key={a.app} className="text-xs"><div className="flex justify-between"><span className="font-mono">{a.app}</span><span>{hm(a.mins)}</span></div><div className="h-1 rounded-full bg-muted overflow-hidden"><div className="h-full bg-primary/70" style={{ width: `${a.mins / totalApp * 100}%` }} /></div></div>)}</div>}
+          </section>}
+        </div>
+      </>}
+    </DialogContent></Dialog>
+  );
 }

@@ -51,7 +51,7 @@ function liveView(ag: any) {
 router.get("/asset-agents/:id/live", requireAuth, wrap(async (req, res) => {
   const { ag, staff, own } = await deviceFor(req); if (!ag || !(staff || own)) return fail(res, 404, "Device not found");
   const out: any = liveView(ag);
-  out.suggestions = staff ? await suggestionsWhere(sql`t.agent_id = ${ag.id} AND t.status = 'Open'`) : [];
+  out.suggestions = staff ? await suggestionsWhere(sql`t.agent_id = ${ag.id} AND t.status = 'Open' AND i.status NOT IN ('Resolved', 'Closed', 'Cancelled') AND i.is_active`) : [];
   res.json(out);
 }));
 
@@ -72,7 +72,7 @@ const pct = (v: any) => Math.round(Number(v));
 const RULES: Rule[] = [
   { rule: "reboot", label: "Restart", kinds: ["reboot", "pending-reboot"], re: /\b(restart|re-?boot|rebooted|uptime)\b/i,
     test: (h, t) => { const lb = h?.os?.lastBoot; const ok = !h?.patches?.pendingReboot && !!lb && new Date(lb) > new Date(t.created_at); return { ok, evidence: lb ? `restarted ${ist(lb)}${h?.patches?.pendingReboot ? ", but a restart is still pending" : ", no restart pending"}` : "restart time not reported" }; } },
-  { rule: "disk", label: "Disk space / disk health", kinds: ["disk:", "smart:"], re: /\b(disk|storage|space|drive|c:|ssd|hdd)\b/i,
+  { rule: "disk", label: "Disk space / disk health", kinds: ["disk:", "smart:"], re: /\b(disk|disk space|low space|c:|ssd|hdd)\b/i,
     test: (h, _t, th) => { const d = (h?.disks || []).filter((x: any) => Number(x.sizeGb) >= 1); const bad = (h?.physicalDisks || []).filter((p: any) => p.health && !/healthy/i.test(p.health));
       return { ok: d.length > 0 && d.every((x: any) => Number(x.freePct) >= th.diskFreePct) && !bad.length, evidence: d.map((x: any) => `${x.drive} ${pct(x.freePct)}% free`).join(", ") + (bad.length ? `; disk ${bad[0].name} ${bad[0].health}` : "") }; } },
   { rule: "battery", label: "Battery", kinds: ["battery"], re: /\bbattery\b/i,
@@ -86,11 +86,17 @@ const RULES: Rule[] = [
   { rule: "patches", label: "Windows updates", kinds: ["patches"], re: /\b(patch(es|ing)?|windows update|updates?)\b/i,
     test: (h, _t, th) => { const li = h?.patches?.lastInstalled; const days = li ? (Date.now() - new Date(li).getTime()) / 86_400_000 : Infinity;
       return { ok: days <= th.patchDays && !h?.patches?.pendingReboot, evidence: `last update ${li || "—"}${h?.patches?.pendingReboot ? ", restart pending" : ""}` }; } },
+  // 2.31: device-policy items (policy:<rule>) — fixed when the item is no longer open after the latest report
+  { rule: "policy", label: "Device policy", kinds: ["policy:"], re: /(?!)/,
+    test: () => ({ ok: true, evidence: "the device now meets this device-policy rule" }) },
   { rule: "performance", label: "Slow / memory / CPU (check with the user)", kinds: ["memory", "cpu"], re: /\b(slow|hang(s|ing)?|freez\w*|memory|ram|cpu|performance|lag\w*)\b/i,
     test: h => { const m = Number(h?.mem?.usedPct), c = Number(h?.cpu?.pct); return { ok: Number.isFinite(m) && Number.isFinite(c) && m < 85 && c < 80, evidence: `memory ${pct(m)}% used, CPU ${pct(c)}% busy` }; } },
 ];
 
 export async function suggestClosures(agentId: number, h: any, at: Date) {
+  // 2.31: suggestions for tickets that are already resolved / closed are no longer shown
+  await db.execute(sql`UPDATE ticket_close_suggestions s SET status = 'Expired', decided_at = now(), decision_note = 'Ticket already resolved / closed' FROM itsm_incidents i
+    WHERE i.id = s.incident_id AND s.status = 'Open' AND s.agent_id = ${agentId} AND (i.status IN ('Resolved', 'Closed', 'Cancelled') OR NOT i.is_active)`);
   const [ag] = rowsOf(await db.execute(sql`SELECT g.id, g.hostname, coalesce(CASE WHEN s.status = 'Allocated' THEN s.owner_id END, g.user_id) AS uid FROM asset_agents g LEFT JOIN assets s ON s.id = g.asset_id WHERE g.id = ${agentId}`));
   if (!ag) return;
   const { agentSettings } = await import("./asset-agent"); const th = (await agentSettings()).thresholds;
@@ -106,9 +112,11 @@ export async function suggestClosures(agentId: number, h: any, at: Date) {
   for (const t of tickets) {
     const text = [t.title, t.description, t.category, t.subcategory].filter(Boolean).join(" ");
     const linked = String(t.kinds || "").split(",").filter(Boolean);
-    const rules = RULES.filter(r => linked.some(k => r.kinds.some(p => k === p || k.startsWith(p))) || r.re.test(text));
+    // 2.31: a ticket raised from health items is judged only on those items; free text is used only for tickets typed by people
+    const rules = linked.length ? RULES.filter(r => linked.some(k => r.kinds.some(p => k === p || k.startsWith(p)))) : RULES.filter(r => r.re.test(text));
     if (!rules.length) continue;
-    const checks = rules.map(r => ({ r, still: openKinds.some(k => r.kinds.some(p => k === p || k.startsWith(p))), ...r.test(h, t, th) }));
+    // 2.31: "still open" = this ticket's own health items (not any item of the same family, e.g. another policy rule)
+    const checks = rules.map(r => ({ r, still: linked.length ? openKinds.some(k => linked.includes(k) && r.kinds.some(p => k === p || k.startsWith(p))) : openKinds.some(k => r.kinds.some(p => k === p || k.startsWith(p))), ...r.test(h, t, th) }));
     const allOk = checks.every(c => c.ok && !c.still);
     const key = rules.map(r => r.rule).join("+");
     if (!allOk) { await db.execute(sql`UPDATE ticket_close_suggestions SET status = 'Expired', decided_at = now(), decision_note = 'No longer supported by the latest device report' WHERE incident_id = ${t.id} AND status = 'Open'`); continue; }
@@ -130,7 +138,7 @@ async function suggestionsWhere(where: any) {
 router.get("/ticket-suggestions", requireAuth, wrap(async (req, res) => {
   if (!await isSupportStaff(await getAccess(req))) return fail(res, 403, "Only IT can see these");
   const st = String(req.query.status || "Open"); const inc = Number(req.query.incidentId) || null; const ag = Number(req.query.agentId) || null;
-  res.json(await suggestionsWhere(sql`(${st} = 'all' OR t.status = ${st}) AND (${inc}::int IS NULL OR t.incident_id = ${inc}) AND (${ag}::int IS NULL OR t.agent_id = ${ag})`));
+  res.json(await suggestionsWhere(sql`(${st} = 'all' OR t.status = ${st}) AND (${st} <> 'Open' OR i.status NOT IN ('Resolved', 'Closed', 'Cancelled')) AND (${inc}::int IS NULL OR t.incident_id = ${inc}) AND (${ag}::int IS NULL OR t.agent_id = ${ag})`));
 }));
 router.post("/ticket-suggestions/:id/:action", requireAuth, (req, _res, next) => ["accept", "dismiss"].includes(String(req.params.action)) ? next() : next("route"), wrap(async (req, res) => {
   if (!await isItsmStaff(await getAccess(req))) return fail(res, 403, "Only ITSM staff can close or keep tickets");
@@ -139,7 +147,10 @@ router.post("/ticket-suggestions/:id/:action", requireAuth, (req, _res, next) =>
   const by = await getPerformedBy(uid(req) || undefined); const note = String(req.body?.note || "").trim().slice(0, 500);
   const { noteIncident } = await import("./itsm");
   if (req.params.action === "accept") {
-    if (["Resolved", "Closed"].includes(t.ticketStatus)) return fail(res, 400, "The ticket is already resolved");
+    if (["Resolved", "Closed", "Cancelled"].includes(t.ticketStatus)) {   // 2.31: tidy the stale suggestion instead of an error
+      await db.execute(sql`UPDATE ticket_close_suggestions SET status = 'Expired', decided_at = now(), decision_note = 'Ticket already resolved / closed' WHERE id = ${t.id}`);
+      return fail(res, 409, `${t.ticketNo} is already ${String(t.ticketStatus).toLowerCase()} — nothing to do`);
+    }
     const text = `Resolved from the device report of ${ist(t.reportAt)} (${t.hostname}): ${t.evidence}.${note ? ` ${note}` : ""} — confirmed by ${by}`;
     await noteIncident(t.incidentId, by, text, "any");
     await db.execute(sql`UPDATE ticket_close_suggestions SET status = 'Accepted', decided_by = ${by}, decided_at = now(), decision_note = ${note || null} WHERE id = ${t.id}`);

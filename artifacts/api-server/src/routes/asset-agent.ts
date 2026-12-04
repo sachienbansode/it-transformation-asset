@@ -598,25 +598,36 @@ router.get("/asset-agents/:id/health", requireAuth, wrap(async (req, res) => {
   const id = Number(req.params.id); if (!Number.isInteger(id)) return fail(res, 400, "Invalid device");
   const [ag] = rowsOf(await db.execute(sql`SELECT ${AG_COLS} FROM asset_agents WHERE id = ${id}`));
   if (!ag) return res.json({ agent: null });
-  res.json(await healthOf(ag, { usage: !!(await getAccess(req))?.isAdmin }));
+  res.json(await healthOf(ag, { usage: !!(await getAccess(req))?.isAdmin, ...rangeOf(req) }));
 }));
 router.get("/assets/:id/health", requireAuth, wrap(async (req, res) => {
   const id = Number(req.params.id); if (!Number.isInteger(id)) return fail(res, 400, "Invalid asset");
   const [ag] = rowsOf(await db.execute(sql`SELECT ${AG_COLS} FROM asset_agents WHERE asset_id = ${id} AND status = 'Active' ORDER BY last_seen_at DESC NULLS LAST LIMIT 1`));
   if (!ag) return res.json({ agent: null });
-  res.json(await healthOf(ag, { usage: !!(await getAccess(req))?.isAdmin }));
+  res.json(await healthOf(ag, { usage: !!(await getAccess(req))?.isAdmin, ...rangeOf(req) }));
 }));
+/** 2.32 (ITH-226): date range for the device page (default: last 30 days; at most 366 days) */
+const istToday = () => new Date(Date.now() + 330 * 60e3).toISOString().slice(0, 10);
+const isDay = (v: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) && !isNaN(Date.parse(String(v)));
+export function rangeOf(req: Request) {
+  let to = isDay(req.query.to) ? String(req.query.to) : istToday(); if (to > istToday()) to = istToday();
+  let from = isDay(req.query.from) ? String(req.query.from) : new Date(Date.parse(to) - 29 * 86400e3).toISOString().slice(0, 10);
+  if (from > to) from = to;
+  if (Date.parse(to) - Date.parse(from) > 365 * 86400e3) from = new Date(Date.parse(to) - 365 * 86400e3).toISOString().slice(0, 10);
+  return { from, to };
+}
 /** Usage (daily active time, who used it, applications) is shown only to Super Admin (ITH-074). */
-export async function healthOf(ag: any, opt: { usage?: boolean } = {}) {
+export async function healthOf(ag: any, opt: { usage?: boolean; from?: string; to?: string } = {}) {
+  const to = opt.to || istToday(); const from = opt.from || new Date(Date.parse(to) - 29 * 86400e3).toISOString().slice(0, 10);
   const st = await agentSettings();
   if (!ag.lastSeenAt || Date.now() - new Date(ag.lastSeenAt).getTime() > st.thresholds.offlineDays * 86_400_000) ag.healthState = "Offline";
   const trend = rowsOf(await db.execute(sql`SELECT date_trunc('hour', at) AS at, round(avg(cpu_pct), 1)::float AS cpu, round(avg(mem_pct), 1)::float AS mem, round(min(disk_min_free_pct), 1)::float AS disk
       FROM asset_health_snapshots WHERE agent_id = ${ag.id} AND at > now() - interval '7 days' GROUP BY 1 ORDER BY 1`));
   const usage = rowsOf(await db.execute(sql`SELECT to_char(day, 'YYYY-MM-DD') AS day, sum(active_mins)::int AS active, sum(idle_mins)::int AS idle, string_agg(DISTINCT user_name, ', ') AS users, min(first_seen) AS "firstSeen", max(last_seen) AS "lastSeen"
-      FROM asset_usage_daily WHERE agent_id = ${ag.id} AND day >= (now() AT TIME ZONE 'Asia/Kolkata')::date - 29 GROUP BY day ORDER BY day`));
+      FROM asset_usage_daily WHERE agent_id = ${ag.id} AND day BETWEEN ${from}::date AND ${to}::date GROUP BY day ORDER BY day`));
   const apps = rowsOf(await db.execute(sql`SELECT k AS app, sum(v::int)::int AS mins FROM asset_usage_daily u, jsonb_each_text(u.apps) AS e(k, v)
-      WHERE u.agent_id = ${ag.id} AND u.day >= (now() AT TIME ZONE 'Asia/Kolkata')::date - 29 GROUP BY k ORDER BY mins DESC LIMIT 12`));
-  const users = rowsOf(await db.execute(sql`SELECT user_name AS "user", count(*)::int AS days, sum(active_mins)::int AS active, max(day) AS "lastDay" FROM asset_usage_daily WHERE agent_id = ${ag.id} AND day >= (now() AT TIME ZONE 'Asia/Kolkata')::date - 29 GROUP BY 1 ORDER BY active DESC`));
+      WHERE u.agent_id = ${ag.id} AND u.day BETWEEN ${from}::date AND ${to}::date GROUP BY k ORDER BY mins DESC LIMIT 12`));
+  const users = rowsOf(await db.execute(sql`SELECT user_name AS "user", count(*)::int AS days, sum(active_mins)::int AS active, max(day) AS "lastDay" FROM asset_usage_daily WHERE agent_id = ${ag.id} AND day BETWEEN ${from}::date AND ${to}::date GROUP BY 1 ORDER BY active DESC`));
   const alerts = rowsOf(await db.execute(sql`SELECT id, kind, severity, message, opened_at AS "openedAt", closed_at AS "closedAt", closed_note AS "closedNote", incident_id AS "incidentId", ticket_no AS "ticketNo", ticket_auto AS "ticketAuto",
       ignored_at AS "ignoredAt", ignored_by AS "ignoredBy", ignore_reason AS "ignoreReason", ignore_until AS "ignoreUntil",
       (ignored_at IS NOT NULL AND (ignore_until IS NULL OR ignore_until > now())) AS ignored,
@@ -627,10 +638,10 @@ export async function healthOf(ag: any, opt: { usage?: boolean } = {}) {
   const col = st.collection; const excluded = (await trackingFor(ag.id, true)).level === "excluded";
   const showUsage = !!opt.usage && col.usage && !excluded;
   if (!col.network) { if (ag.latest && typeof ag.latest === "object") { ag.latest = { ...ag.latest }; delete ag.latest.network; } delete ag.lastIp; }
-  const signIns = rowsOf(await db.execute(sql`SELECT at, event, user_name AS "user", how, source, reason FROM asset_agent_signins WHERE agent_id = ${ag.id} AND at > now() - interval '30 days'
-      ${col.lockEvents ? sql`` : sql`AND event NOT IN ('Locked', 'Unlocked')`} ORDER BY at DESC LIMIT 200`));
+  const signIns = rowsOf(await db.execute(sql`SELECT at, event, user_name AS "user", how, source, reason FROM asset_agent_signins WHERE agent_id = ${ag.id} AND (at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN ${from}::date AND ${to}::date
+      ${col.lockEvents ? sql`` : sql`AND event NOT IN ('Locked', 'Unlocked')`} ORDER BY at DESC LIMIT 2000`));
   const [fs7] = rowsOf(await db.execute(sql`SELECT count(*)::int AS n FROM asset_agent_signins WHERE agent_id = ${ag.id} AND event = 'Failed sign-in' AND at > now() - interval '7 days'`));
-  return { agent: ag, trend, usage: showUsage ? usage : [], apps: showUsage && col.apps ? apps : [], users: showUsage ? users : [], usageHidden: !showUsage, alerts, software: col.software ? software : [], softwareHidden: !col.software,
+  return { range: { from, to }, agent: ag, trend, usage: showUsage ? usage : [], apps: showUsage && col.apps ? apps : [], users: showUsage ? users : [], usageHidden: !showUsage, alerts, software: col.software ? software : [], softwareHidden: !col.software,
     signIns, failedSignIns7d: fs7?.n || 0, collection: col, excludedEmployee: excluded, settings: { trackApps: st.trackApps, thresholds: st.thresholds }, agentLatest: agentRelease()?.version || null };
 }
 

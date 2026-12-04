@@ -10,7 +10,9 @@ import { apiFetch } from "@/lib/api";
 import { confirmHeader } from "@/components/confirm-dialog";
 import { fmtDate, fmtDateTime } from "@/lib/date";
 import { cn } from "@/lib/utils";
-import { Ticket, EyeOff, Eye, MessageSquare, Activity, AlertTriangle, Battery, Cpu, HardDrive, MemoryStick, ShieldCheck, WifiOff, CheckCircle2, Clock, Package, RefreshCw, Lightbulb, Loader2, XCircle } from "lucide-react";
+import { useAuth } from "@/contexts/auth-context";
+import { downloadDailyReport } from "@/lib/daily-report";
+import { Ticket, EyeOff, Eye, MessageSquare, Activity, AlertTriangle, Battery, Cpu, HardDrive, MemoryStick, ShieldCheck, WifiOff, CheckCircle2, Clock, Package, RefreshCw, Lightbulb, Loader2, XCircle , Download } from "lucide-react";
 
 /* Device health and daily usage reported by the IT Hub agent (Asset Registry › view › Health; Device Agents). */
 
@@ -94,7 +96,7 @@ function Suggestions({ list, onDone }: { list: any[]; onDone: () => void }) {
   async function go(x: any, action: "accept" | "dismiss", note = "") {
     setBusy(x.id);
     try { await apiFetch(`/ticket-suggestions/${x.id}/${action}`, { method: "POST", body: JSON.stringify({ note }) }); toast({ title: action === "accept" ? `${x.ticketNo} resolved` : `${x.ticketNo} kept open` }); setKeep(null); setReason(""); onDone(); }
-    catch (e: any) { toast({ title: "Could not do that", description: e.message, variant: "destructive" }); } finally { setBusy(null); }
+    catch (e: any) { if (e?.cancelled) return; if (/already/.test(e.message || "")) { toast({ title: e.message }); onDone(); } else toast({ title: "Could not do that", description: e.message, variant: "destructive" }); } finally { setBusy(null); }
   }
   if (!list.length) return null;
   return (
@@ -121,7 +123,12 @@ function Suggestions({ list, onDone }: { list: any[]; onDone: () => void }) {
 export function AssetHealthPanel({ assetId, agentId, canAct = false, onChat, src, hideHeader = false, full = false }: { assetId?: number | null; agentId?: number | null; canAct?: boolean; onChat?: (alert: any) => void; src?: string; hideHeader?: boolean; full?: boolean }) {
   const employee = !!src?.startsWith("/my-devices");
   const qc = useQueryClient(); const { toast } = useToast(); const [ign, setIgn] = useState<any>(null); const [busyA, setBusyA] = useState<number | null>(null);
-  const { data, isLoading, error } = useQuery({ queryKey: ["asset-health", src || (agentId ? `g${agentId}` : assetId)], queryFn: () => apiFetch<any>(src || (agentId ? `/asset-agents/${agentId}/health` : `/assets/${assetId}/health`)), refetchInterval: 60_000 });
+  // 2.32 (ITH-226): date range for sign-ins, usage, who used it and applications (default last 30 days)
+  const istDay = (back = 0) => new Date(Date.now() + 330 * 60e3 - back * 86400e3).toISOString().slice(0, 10);
+  const [rg, setRg] = useState<{ preset: string; from: string; to: string }>({ preset: "30", from: istDay(29), to: istDay() });
+  const { isAdmin } = useAuth(); const [dlBusy, setDlBusy] = useState(false);
+  const base = src || (agentId ? `/asset-agents/${agentId}/health` : `/assets/${assetId}/health`);
+  const { data, isLoading, error } = useQuery({ queryKey: ["asset-health", src || (agentId ? `g${agentId}` : assetId), rg.from, rg.to], queryFn: () => apiFetch<any>(`${base}${base.includes("?") ? "&" : "?"}from=${rg.from}&to=${rg.to}`), refetchInterval: 60_000, placeholderData: (p: any) => p });
   const [showSw, setShowSw] = useState(full); const [swQ, setSwQ] = useState("");
   if (isLoading) return <div className="py-8 text-center text-sm text-muted-foreground">Loading…</div>;
   if (error) return <div className="py-6 text-sm text-red-600">{(error as Error).message}</div>;
@@ -148,7 +155,9 @@ export function AssetHealthPanel({ assetId, agentId, canAct = false, onChat, src
     catch (e: any) { toast({ title: "Could not do that", description: e.message, variant: "destructive" }); return false; } finally { setBusyA(null); }
   }
   const maxU = Math.max(60, ...(data.usage || []).map((u: any) => u.active + u.idle));
-  const days: any[] = []; for (let i = 29; i >= 0; i--) { const d = new Date(Date.now() + 330 * 60e3 - i * 86400e3).toISOString().slice(0, 10); days.push(data.usage.find((u: any) => u.day === d) || { day: d, active: 0, idle: 0 }); }
+  const rFrom = data.range?.from || rg.from, rTo = data.range?.to || rg.to; const nDays = Math.round((Date.parse(rTo) - Date.parse(rFrom)) / 86400e3) + 1;
+  const days: any[] = []; for (let i = 0; i < nDays; i++) { const d = new Date(Date.parse(rFrom) + i * 86400e3).toISOString().slice(0, 10); days.push(data.usage.find((u: any) => u.day === d) || { day: d, active: 0, idle: 0 }); }
+  const rLabel = rg.preset === "custom" ? `${fmtDate(rFrom)} – ${fmtDate(rTo)}` : `last ${rg.preset} days`;
   const activeDays = data.usage.filter((u: any) => u.active > 0).length;
   const totalApp = Math.max(1, ...(data.apps || []).map((x: any) => x.mins));
   const sw = (data.software || []).filter((x: any) => !swQ.trim() || `${x.name} ${x.publisher || ""}`.toLowerCase().includes(swQ.trim().toLowerCase()));
@@ -186,10 +195,18 @@ export function AssetHealthPanel({ assetId, agentId, canAct = false, onChat, src
       {ign && <IgnoreDialog alert={ign} host={a.hostname} onClose={() => setIgn(null)} onDone={reload} />}
       {!open.length && <div className={cn("rounded-md border px-2.5 py-1.5 text-xs inline-flex items-center gap-1.5", STATE_TONE.Healthy)}><ShieldCheck className="w-3.5 h-3.5" />No open health issues</div>}
 
-      <SignInActivity data={data} />
+      {!employee && <div className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-muted/30 px-2.5 py-1.5 text-xs" data-testid="health-range">
+        <span className="font-semibold text-muted-foreground mr-1">Period</span>
+        {[["7", "7 days"], ["30", "30 days"], ["90", "90 days"], ["custom", "Dates…"]].map(([k, l]) => <button key={k} type="button" onClick={() => setRg(k === "custom" ? { ...rg, preset: "custom" } : { preset: k, from: istDay(Number(k) - 1), to: istDay() })} className={cn("rounded-full border px-2 py-0.5", rg.preset === k ? "border-primary bg-primary/10 text-primary font-semibold" : "bg-background hover:bg-muted")} data-testid={`range-${k}`}>{l}</button>)}
+        {rg.preset === "custom" && <><Input type="date" className="h-7 w-36 text-xs" value={rg.from} max={rg.to} onChange={e => e.target.value && setRg({ ...rg, from: e.target.value })} data-testid="range-from" /><span>to</span><Input type="date" className="h-7 w-36 text-xs" value={rg.to} min={rg.from} max={istDay()} onChange={e => e.target.value && setRg({ ...rg, to: e.target.value })} data-testid="range-to" /></>}
+        {isAdmin && data.agent?.id && <Button size="sm" variant="outline" className="ml-auto h-7 gap-1 text-xs" disabled={dlBusy} data-testid="device-daily-report"
+          onClick={async () => { setDlBusy(true); try { const n = await downloadDailyReport({ from: rFrom, to: rTo, agentId: data.agent.id, title: `Daily sign-in and usage — ${data.agent.hostname}` }); toast({ title: `Daily report downloaded (${n} rows)` }); } catch (e: any) { toast({ title: "Download failed", description: e.message, variant: "destructive" }); } finally { setDlBusy(false); } }}>
+          {dlBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}Daily report (Excel)</Button>}
+      </div>}
+      <SignInActivity data={data} label={employee ? "30 days" : rLabel} />
       {data.usageHidden ? (!employee && <div className="text-[11px] text-muted-foreground">{data.collection && !data.collection.usage ? "Active / idle time is switched off in IT Assets › Data collection." : data.excludedEmployee ? "This employee is on the exclusion list — usage and applications are not collected or shown." : "Daily usage and applications are visible to Super Admin only."}</div>) : <>
       <section>
-        <div className="flex items-center justify-between mb-1.5"><h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Daily usage — last 30 days</h4><span className="text-[11px] text-muted-foreground">used on {activeDays} of 30 days</span></div>
+        <div className="flex items-center justify-between mb-1.5"><h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Daily usage — {rLabel}</h4><span className="text-[11px] text-muted-foreground">used on {activeDays} of {nDays} days</span></div>
         <div className="flex items-end gap-[3px] h-24 border-b">
           {days.map(u => (
             <div key={u.day} className="flex-1 flex flex-col justify-end h-full" title={`${fmtDate(u.day)}: active ${hm(u.active)}, idle ${hm(u.idle)}${u.users ? ` · ${u.users}` : ""}`}>
@@ -200,11 +217,11 @@ export function AssetHealthPanel({ assetId, agentId, canAct = false, onChat, src
         <div className="flex justify-between text-[10px] text-muted-foreground mt-0.5"><span>{fmtDate(days[0].day)}</span><span className="inline-flex gap-2"><span><span className="inline-block w-2 h-2 bg-primary mr-1" />active</span><span><span className="inline-block w-2 h-2 bg-slate-300 mr-1" />idle</span></span><span>today</span></div>
       </section>
       {(data.users || []).length > 0 && <section>
-        <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">Who used it (30 days)</h4>
+        <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">Who used it ({rLabel})</h4>
         <div className="divide-y border rounded-lg">{data.users.map((u: any) => <div key={u.user} className="px-2.5 py-1.5 flex justify-between text-xs"><span className="font-medium">{u.user}</span><span className="text-muted-foreground">{u.days} day{u.days === 1 ? "" : "s"} · active {hm(u.active)} · last {fmtDate(u.lastDay)}</span></div>)}</div>
       </section>}
       {data.settings?.trackApps && (data.apps || []).length > 0 && <section>
-        <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">Top applications (active time, 30 days)</h4>
+        <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">Top applications (active time, {rLabel})</h4>
         <div className="space-y-1">{data.apps.map((x: any) => (
           <div key={x.app} className="text-xs"><div className="flex justify-between"><span className="font-mono">{x.app}</span><span>{hm(x.mins)}</span></div>
             <div className="h-1 rounded-full bg-muted overflow-hidden"><div className="h-full bg-primary/70" style={{ width: `${(x.mins / totalApp) * 100}%` }} /></div></div>))}</div>
@@ -227,7 +244,7 @@ export function AssetHealthPanel({ assetId, agentId, canAct = false, onChat, src
 type Tone = "good" | "warn" | "bad" | undefined;
 const toneCls = (t: Tone) => t === "good" ? "text-emerald-700 dark:text-emerald-400" : t === "warn" ? "text-amber-700 dark:text-amber-400" : t === "bad" ? "text-red-600 font-semibold" : "";
 function Row({ k, v, tone, title, mono }: { k: string; v: React.ReactNode; tone?: Tone; title?: string; mono?: boolean }) {
-  return <div className="flex justify-between gap-3 py-0.5"><span className="text-muted-foreground shrink-0">{k}</span><span className={cn("text-right min-w-0 break-words", toneCls(tone), mono && "font-mono")} title={title}>{v ?? "—"}</span></div>;
+  return <div className="flex justify-between gap-3 py-0.5"><span className="text-muted-foreground min-w-0 break-words">{k}</span><span className={cn("text-right shrink-0 min-w-[4.5rem] max-w-[65%] break-words", toneCls(tone), mono && "font-mono")} title={title}>{v ?? "—"}</span></div>;
 }
 /* ITH-098 — how this device stands against the company end-user device policy (failed rules with what to do). */
 function PolicyCompliance({ c, state, employee }: { c: any; state?: string | null; employee: boolean }) {
@@ -366,7 +383,7 @@ function IgnoreDialog({ alert, host, onClose, onDone }: { alert: any; host?: str
 }
 
 /** 2.21 (ITH-210): sign-ins, sign-outs, failed attempts (always collected); lock / unlock when allowed. */
-function SignInActivity({ data }: { data: any }) {
+function SignInActivity({ data, label = "30 days" }: { data: any; label?: string }) {
   const [all, setAll] = useState(false); const [failedOnly, setFailedOnly] = useState(false);
   const list: any[] = (data.signIns || []).filter((e: any) => !failedOnly || e.event === "Failed sign-in");
   if (!(data.signIns || []).length) return <section data-testid="signin-activity"><h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Sign-in activity</h4><div className="text-xs text-muted-foreground">Nothing yet — sent by agent 1.3.0 and later.</div></section>;
@@ -375,7 +392,7 @@ function SignInActivity({ data }: { data: any }) {
   return (
     <section data-testid="signin-activity">
       <div className="flex items-center justify-between gap-2 flex-wrap mb-1.5">
-        <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Sign-in activity (30 days)</h4>
+        <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Sign-in activity ({label})</h4>
         <div className="flex items-center gap-2 text-[11px]">
           {data.failedSignIns7d > 0 && <span className="rounded-full bg-red-50 text-red-700 px-2 py-0.5 font-semibold">{data.failedSignIns7d} failed in 7 days</span>}
           <label className="inline-flex items-center gap-1 cursor-pointer"><input type="checkbox" checked={failedOnly} onChange={e => setFailedOnly(e.target.checked)} />Failed only</label>

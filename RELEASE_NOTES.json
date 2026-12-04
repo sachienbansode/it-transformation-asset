@@ -1,4 +1,16 @@
 {
+  "2.32": [
+    "Daily sign-in and usage report (Excel): one row per employee, Windows user, computer and day — day start, first sign-in, first activity, last sign-out, last active, day end (IST), active / idle time, sign-ins, failed sign-ins; plus a 'Summary by employee' sheet (days used, earliest / average start, average / latest end, total and average active time). Device data › Daily usage › 'Daily report (Excel)', and on each device page. Super Admin only; downloads are audited.",
+    "Device data: employee filter (searchable dropdown) for every tab and the report; Applications 'Who' now follows the employee / search filter.",
+    "Device data › Daily usage: click a row for the detailed day report (timeline of sign-in / sign-out / lock / failed events, first / last times, active / idle, applications) with PDF and CSV; PDF for the whole Daily usage and Applications views.",
+    "Device page: choose the period (7 / 30 / 90 days or dates) for sign-in activity, daily usage, who used it and top applications.",
+    "Sign-in times are always shown (mandatory data); active / idle time follows Data collection and the exclusion list."
+  ],
+  "2.31": [
+    "Device page 'Tickets that look fixed': tickets already resolved or closed are no longer listed (old cards are cleared); clicking an out-of-date card just says it is already closed.",
+    "Suggestions use the ticket's own health item: a device-policy ticket (e.g. USB storage) is no longer matched to 'disk space' because of the word 'storage'; one open policy item no longer blocks suggestions for another.",
+    "Device page: disk health ('Healthy') no longer wraps one letter per line."
+  ],
   "2.30": [
     "Policies have two groups: 'Who can read' and 'Who must accept' — each Everyone or a custom selection (roles, departments, user types, named employees). People who must accept are always readers.",
     "Only the must-accept group gets the accept pop-up, the deadline, reminders and the access halt. Everyone else sees the policy 'For information' in My Policies (text, PDF, supporting files) with an optional 'Mark as read'; they are told once when it is published.",
