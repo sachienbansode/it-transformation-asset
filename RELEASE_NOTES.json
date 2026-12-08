@@ -1,4 +1,7 @@
 {
+ "2.37": [
+  "The ₹ Lakh / Crore / Million button in the top bar now shows only on screens with amounts: Executive Dashboard, Applications, Roadmap, Retirements, Asset Dashboard, Contracts & AMC, Licences and Depreciation."
+ ],
  "2.36": [
   "Device Policies: Clone. Copy any policy (its approved version if published) into a new Draft with its own AGP number, then change the name, who it applies to and the settings, and submit for approval. Clones are in the Agent Audit Trail with the source policy and version.",
   "Many policies for different people: build a baseline for everyone and stricter or looser ones per department, role, employee or computer. For each setting the most specific policy wins; the rest still come from the baseline.",

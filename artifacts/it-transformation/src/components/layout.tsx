@@ -554,12 +554,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
               <kbd className="hidden md:block text-[9px] bg-background border border-border rounded px-1">⌘K</kbd>
             </button>
 
-            <button
-              onClick={cycle}
+            {/* 2.37 (ITH-239): only on screens that show money */}
+            {/^\/(applications|asset-contracts|assets|asset-depreciation|asset-licenses|retirements|roadmap)?$/.test(location) && <button
+              onClick={cycle} title="Show amounts in Lakh / Crore / Million" data-testid="currency-unit"
               className="flex items-center gap-1 text-xs bg-muted hover:bg-muted/80 border border-border rounded-md px-2.5 py-1.5 transition-colors font-semibold select-none text-foreground"
             >
               {unitLabels[unit]}
-            </button>
+            </button>}
 
             <NotificationBell />
 
