@@ -136,7 +136,7 @@ export function AssetHealthPanel({ assetId, agentId, canAct = false, onChat, src
     <div className="rounded-lg border border-dashed p-5 text-center text-sm text-muted-foreground space-y-1">
       <Activity className="w-6 h-6 mx-auto opacity-40" />
       <div>No health data — the IT Hub agent is not installed on this device, or it is not linked to this asset.</div>
-      <div className="text-xs">Install it from <b>IT Assets › Device Health</b>; devices are matched by serial number.</div>
+      <div className="text-xs">Install it from <b>NIYTRI Agent › Download &amp; Guide</b>; devices are matched by serial number.</div>
     </div>
   );
   const a = data.agent, h = a.latest || {};

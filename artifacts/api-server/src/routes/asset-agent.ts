@@ -349,7 +349,9 @@ publicAgentRouter.post("/agent/v1/checkin", wrap(async (req, res) => {
     await db.execute(sql`UPDATE asset_agents SET token_next_hash = ${sha(newToken)} WHERE id = ${ag.id}`);
   }
   res.json({ ok: true, state, newToken, checkinMinutes: st.checkinMinutes, trackApps: track.apps, trackUsage: track.usage, sendSoftware: col.software && swDue && !Array.isArray(req.body?.software), collectLocks: col.lockEvents,
-    enforce: await import("../lib/compliance").then(m => m.enforcement(ag.platform)).catch(() => ({})),
+    // 2.35: settings from NIYTRI Agent device policies (+ the SOC screen-lock rule when no policy sets it)
+    enforce: await (async () => { const comp: any = await import("../lib/compliance").then(m => m.enforcement(ag.platform)).catch(() => ({}));
+      return (await import("../lib/agent-policies").then(m => m.policyFor(ag.id, comp.screenLockSecs || null)).catch(e => { console.error("agent policy", e?.message); return null; })) || comp; })(),
     latestVersion: latest?.version || null, agentSha256: latest?.sha256 || null, serverUrl: agentServerUrl() });
 }));
 
@@ -384,6 +386,18 @@ publicAgentRouter.get("/agent/v1/pulse", wrap(async (req, res) => {
   const [r] = rowsOf(await db.execute(sql`UPDATE asset_agents SET last_pulse_at = now() WHERE id = ${ag.id}
       RETURNING (refresh_requested_at IS NOT NULL AND (last_seen_at IS NULL OR refresh_requested_at > last_seen_at)) AS refresh`));
   res.json({ refresh: !!r?.refresh });
+}));
+
+/** 2.35: the device reports which policy settings it applied */
+publicAgentRouter.post("/agent/v1/policy-result", wrap(async (req, res) => {
+  const ag = await agentFromToken(req);
+  if (!ag) return fail(res, 401, "Unknown device token — enrol again");
+  if (ag.status === "Revoked") return fail(res, 410, "This device was removed from IT Hub — uninstall the agent");
+  if (limited(`pol:${ag.id}`, 10, 60_000)) return fail(res, 429, "Too often");
+  const results = req.body?.results && typeof req.body.results === "object" ? req.body.results : {};
+  const r = await import("../lib/agent-policies").then(m => m.recordResult(ag.id, s(req.body?.hash, 32) || "", results));
+  if (r.failed) void logAuditSafe(ag.id, "policy_failed", `Device ${ag.hostname}: ${r.failed} policy setting(s) could not be applied — ${Object.entries(results).filter(([, v]) => String(v).toLowerCase() !== "ok").map(([k, v]) => `${k}: ${v}`).join("; ").slice(0, 500)}`);
+  res.json({ ok: true });
 }));
 
 /** Self-update: the device downloads the current agent (and checks its SHA-256 before replacing itself). */

@@ -52,7 +52,7 @@ export default function DeviceData() {
     <div className="space-y-4">
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
-          <Link href="/asset-agents" className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1"><ArrowLeft className="w-3 h-3" />Device Health</Link>
+          <Link href="/asset-agents" className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1"><ArrowLeft className="w-3 h-3" />Devices &amp; Health</Link>
           <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2"><img src={`${import.meta.env.BASE_URL}niytri-agent.png`} alt="" className="w-7 h-7 rounded-md" />Device data</h1>
           <p className="text-sm text-muted-foreground">What the IT Hub agent reports from each computer — search by employee, employee code, computer, asset tag, Windows user, application or software.</p>
         </div>

@@ -99,7 +99,7 @@ export default function AssetAgents() {
   if (fullId) return (
     <div className="space-y-4 max-w-6xl mx-auto" data-testid="device-full">
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" className="gap-2 h-10 px-4 font-semibold border-primary/40 text-primary hover:bg-primary/10" data-testid="device-back" onClick={() => { if (window.opener && window.history.length <= 1) { window.close(); } navigate("/asset-agents"); }}><ArrowLeft className="w-5 h-5" />Back to Device Health</Button>
+        <Button variant="outline" className="gap-2 h-10 px-4 font-semibold border-primary/40 text-primary hover:bg-primary/10" data-testid="device-back" onClick={() => { if (window.opener && window.history.length <= 1) { window.close(); } navigate("/asset-agents"); }}><ArrowLeft className="w-5 h-5" />Back to Devices &amp; Health</Button>
         <div className="ml-auto flex gap-2"><Button size="sm" className="gap-1.5" disabled={!fullView || pdfBusy} onClick={() => fullView && downloadPdf(fullView)} data-testid="device-pdf-full">{pdfBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}{pdfBusy ? "Preparing PDF…" : "Download PDF"}</Button></div>
       </div>
       {isLoading ? <div className="py-10 text-center text-sm text-muted-foreground">Loading…</div> : !fullView ? <div className="py-10 text-center text-sm text-muted-foreground">Device not found.</div> :
@@ -118,7 +118,7 @@ export default function AssetAgents() {
     <div className="space-y-5 bg-background" ref={listPdfRef}>
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2"><img src={`${import.meta.env.BASE_URL}niytri-agent.png`} alt="" className="w-7 h-7 rounded-md" />Device Health</h1>
+          <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2"><img src={`${import.meta.env.BASE_URL}niytri-agent.png`} alt="" className="w-7 h-7 rounded-md" />Devices &amp; Health</h1>
           <p className="text-sm text-muted-foreground">Live health and daily usage reported by the IT Hub agent on laptops, desktops and servers. Devices are matched to the register by serial number.</p>
         </div>
         <div className="flex gap-2 flex-wrap">

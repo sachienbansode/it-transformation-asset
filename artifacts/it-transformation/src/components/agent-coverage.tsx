@@ -36,7 +36,7 @@ export function AgentCoverage() {
       <div className="flex items-center gap-2 flex-wrap">
         <h2 className="text-sm font-semibold flex items-center gap-1.5"><Cpu className="w-4 h-4 text-primary" />NIYTRI agent coverage</h2>
         <span className="text-xs text-muted-foreground">assets in service · click a number to see the devices</span>
-        <Link href="/asset-agents" className="ml-auto text-xs text-primary hover:underline flex items-center gap-1">Device Health <ArrowRight className="w-3 h-3" /></Link>
+        <Link href="/asset-agents" className="ml-auto text-xs text-primary hover:underline flex items-center gap-1">Devices &amp; Health <ArrowRight className="w-3 h-3" /></Link>
       </div>
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2">
         {tiles.map(([list, label, v, sub, cls]) => (
@@ -79,10 +79,10 @@ function CoverageList({ sel, onClose }: { sel: { list: List; type?: string } | n
     <Dialog open={!!sel} onOpenChange={o => !o && onClose()}>
       <DialogContent className="max-w-5xl">
         <DialogHeader><DialogTitle>{sel ? TITLE[sel.list] : ""}{sel?.type ? ` — ${sel.type}` : ""}</DialogTitle>
-          <DialogDescription>{isLoading ? "Loading…" : `${rows.length} ${rows.length === 1 ? "record" : "records"}`}{sel?.list === "pending" && " · create an installation key for each in Device Health › Installation keys"}</DialogDescription></DialogHeader>
+          <DialogDescription>{isLoading ? "Loading…" : `${rows.length} ${rows.length === 1 ? "record" : "records"}`}{sel?.list === "pending" && " · create an installation key for each in NIYTRI Agent › Installation Keys"}</DialogDescription></DialogHeader>
         <div className="flex gap-2 justify-end">
           {sel?.list === "pending" && <Link href="/asset-agents/keys"><Button size="sm" variant="outline" className="gap-1"><KeyRound className="w-4 h-4" />Installation keys</Button></Link>}
-          {unl && <Link href="/asset-agents"><Button size="sm" variant="outline">Link them in Device Health</Button></Link>}
+          {unl && <Link href="/asset-agents"><Button size="sm" variant="outline">Link them in Devices &amp; Health</Button></Link>}
           <Button size="sm" variant="outline" className="gap-1" disabled={!rows.length} onClick={excel}><Download className="w-4 h-4" />Excel</Button>
         </div>
         <div className="max-h-[60vh] overflow-auto"><table className="w-full text-sm">

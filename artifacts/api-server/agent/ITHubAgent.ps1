@@ -9,7 +9,7 @@
 #>
 param([switch]$Collect, [switch]$UsageMonitor, [switch]$Pulse, [switch]$Once)
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '1.4.0'
+$AgentVersion = '1.5.0'
 $Root = Join-Path $env:ProgramData 'ITHubAgent'
 $UsageDir = Join-Path $Root 'usage'
 $ConfigFile = Join-Path $Root 'config.json'      # readable by users (URL, settings)
@@ -367,16 +367,49 @@ try {
   ($cfg | ConvertTo-Json) | Set-Content $ConfigFile -Encoding UTF8
   Log "Check-in OK: $($r.state)"
   if ($r.newToken) { Save-NewToken ([string]$r.newToken) }
-  # 1.4.0 (ITH-215) device policy settings applied by the agent (runs as SYSTEM): lock the screen after inactivity
-  if ($r.enforce -and $r.enforce.screenLockSecs) {
+  # 1.5.0 (ITH-233) NIYTRI device policies, applied as SYSTEM: screen lock, USB storage, Remote Desktop, Guest, autorun,
+  # firewall, website block / allow lists (Chrome, Edge, Firefox). Each item reports ok or the error back to IT Hub.
+  if ($r.enforce) {
+    $e = $r.enforce; $res = [ordered]@{}
+    function Set-Reg([string]$path, [string]$name, $value, [string]$type = 'DWord') { if (-not (Test-Path $path)) { New-Item -Path $path -Force | Out-Null }; New-ItemProperty -Path $path -Name $name -Value $value -PropertyType $type -Force | Out-Null }
+    function Clear-RegValues([string]$path) { if (Test-Path $path) { Remove-Item -Path $path -Recurse -Force -ErrorAction SilentlyContinue } }
+    function Write-List([string]$path, $items) { Clear-RegValues $path; $i = 1; if (@($items).Count) { New-Item -Path $path -Force | Out-Null; foreach ($x in @($items)) { New-ItemProperty -Path $path -Name "$i" -Value "$x" -PropertyType String -Force | Out-Null; $i++ } } }
+    if ($e.screenLockSecs) {
+      try { $want = [int]$e.screenLockSecs; $pk = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+        $cur = Try-Get { (Get-ItemProperty $pk -ErrorAction Stop).InactivityTimeoutSecs }
+        if ($want -ge 60 -and $want -le 599940 -and $cur -ne $want) { Set-Reg $pk 'InactivityTimeoutSecs' $want; Log "Screen lock set to $([math]::Round($want / 60)) min (was $cur) - applies from the next restart" }
+        $res.screenLockMins = 'ok' } catch { $res.screenLockMins = "error: $($_.Exception.Message)" }
+    }
+    if ($e.usb) {
+      try { $rk = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\RemovableStorageDevices'; $dk = "$rk\{53f5630d-b6bf-11d0-94f2-00a0c91efb8b}"
+        switch ("$($e.usb)") {
+          'block'    { Set-Reg $rk 'Deny_All' 1; Set-Reg $dk 'Deny_Write' 1 }
+          'readonly' { Set-Reg $rk 'Deny_All' 0; Set-Reg $dk 'Deny_Write' 1; Set-Reg $dk 'Deny_Read' 0 }
+          'allow'    { Set-Reg $rk 'Deny_All' 0; Set-Reg $dk 'Deny_Write' 0; Set-Reg $dk 'Deny_Read' 0 }
+        }
+        $res.usb = 'ok' } catch { $res.usb = "error: $($_.Exception.Message)" }
+    }
+    if ($e.rdp) { try { Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' 'fDenyTSConnections' $(if ("$($e.rdp)" -eq 'off') { 1 } else { 0 }); $res.rdp = 'ok' } catch { $res.rdp = "error: $($_.Exception.Message)" } }
+    if ($e.guest -eq 'off') { try { $g = Get-LocalUser | Where-Object { "$($_.SID)" -like '*-501' }; if ($g -and $g.Enabled) { Disable-LocalUser -SID $g.SID }; $res.guest = 'ok' } catch { $res.guest = "error: $($_.Exception.Message)" } }
+    if ($e.autorun -eq 'off') { try { Set-Reg 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' 'NoDriveTypeAutoRun' 255; $res.autorun = 'ok' } catch { $res.autorun = "error: $($_.Exception.Message)" } }
+    if ($e.firewall -eq 'on') { try { Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled True -ErrorAction Stop; $res.firewall = 'ok' } catch { $res.firewall = "error: $($_.Exception.Message)" } }
+    # websites: the agent owns these browser policy lists; no website rules = lists removed
     try {
-      $want = [int]$r.enforce.screenLockSecs; $pk = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
-      $cur = Try-Get { (Get-ItemProperty $pk -ErrorAction Stop).InactivityTimeoutSecs }
-      if ($want -ge 60 -and $want -le 599940 -and $cur -ne $want) {
-        New-ItemProperty -Path $pk -Name InactivityTimeoutSecs -Value $want -PropertyType DWord -Force | Out-Null
-        Log "Screen lock set to $([math]::Round($want / 60)) min (was $cur) - applies from the next restart"
-      }
-    } catch { Log "Screen lock not set: $($_.Exception.Message)" }
+      $block = @(); $allow = @(); if ($e.web) { $block = @($e.web.block); $allow = @($e.web.allow) }
+      foreach ($b in @('HKLM:\SOFTWARE\Policies\Google\Chrome', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge')) { Write-List "$b\URLBlocklist" $block; Write-List "$b\URLAllowlist" $allow }
+      $ff = 'HKLM:\SOFTWARE\Policies\Mozilla\Firefox\WebsiteFilter'
+      Write-List "$ff\Block" @($block | ForEach-Object { "*://*.$_/*"; "*://$_/*" }); Write-List "$ff\Exceptions" @($allow | ForEach-Object { "*://*.$_/*"; "*://$_/*" })
+      if ($e.web) { $res.web = 'ok' }
+    } catch { $res.web = "error: $($_.Exception.Message)" }
+    # report what was applied (when the settings changed, after a failure, or hourly)
+    $pf = Join-Path $Root 'policy-state.json'; $last = Try-Get { Get-Content $pf -Raw | ConvertFrom-Json }
+    $bad = @($res.Values | Where-Object { "$_" -ne 'ok' }).Count
+    if (-not $last -or $last.hash -ne $e.hash -or $bad -or ((Get-Date) - [datetime]$last.at).TotalMinutes -gt 60) {
+      try { $pb = [Text.Encoding]::UTF8.GetBytes((@{ hash = "$($e.hash)"; results = $res } | ConvertTo-Json -Depth 4 -Compress)); $pu = "$($cfg.url)/api/agent/v1/policy-result"
+        $null = Invoke-RestMethod -Method Post -Uri $pu -Headers (Sign-Headers $token 'POST' $pu $pb) -ContentType 'application/json; charset=utf-8' -Body $pb -TimeoutSec 30 -UseBasicParsing
+        (@{ hash = "$($e.hash)"; at = (Get-Date).ToString('o') } | ConvertTo-Json) | Set-Content $pf -Encoding UTF8
+        Log "Device policy $($e.hash): $(($res.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ', ')" } catch { Log "Policy result not sent: $($_.Exception.Message)" }
+    }
   }
   # tray / usage monitor closed by the user (e.g. Task Manager): start it again for signed-in users
   $mon = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*ITHubAgent.ps1*-UsageMonitor*' })

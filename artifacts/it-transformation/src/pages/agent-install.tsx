@@ -39,7 +39,7 @@ export default function AgentInstall() {
     <div className="space-y-5 max-w-4xl" data-testid="agent-install-page">
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
-          <Link href="/asset-agents" className="text-xs text-muted-foreground hover:underline inline-flex items-center gap-1"><ArrowLeft className="w-3 h-3" />Device Health</Link>
+          <Link href="/asset-agents" className="text-xs text-muted-foreground hover:underline inline-flex items-center gap-1"><ArrowLeft className="w-3 h-3" />Devices &amp; Health</Link>
           <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2"><img src={`${import.meta.env.BASE_URL}niytri-agent.png`} alt="" className="w-7 h-7 rounded-md" />Agent Download</h1>
           <p className="text-sm text-muted-foreground">Download the NIYTRI agent (shown on computers as “IT Hub Agent”), install it on one computer or many, check it and uninstall it.</p>
         </div>
@@ -66,7 +66,7 @@ export default function AgentInstall() {
           <div className="rounded-lg border p-3 space-y-1"><div className="font-semibold">Bulk key (administrators)</div><div className="text-muted-foreground text-xs">For Intune, SCCM, an RMM tool or a Group Policy start-up script — many computers, up to the number of devices you set; expires.</div></div>
         </div>
         <Steps items={[
-          <>Click <b>Download installer</b> above (or IT Assets › Device Health › Install agent).</>,
+          <>Click <b>Download installer</b> above (or NIYTRI Agent › Download &amp; Guide).</>,
           <>Choose <b>Personal</b> (pick the employee, optionally the asset) or <b>Bulk</b>, set how many days it is valid, and create the key.</>,
           <>Download the zip (or email it to the employee). The zip holds <span className="font-mono text-xs">Install IT Hub Agent.cmd</span>, <span className="font-mono text-xs">install.cmd</span>, the scripts and <span className="font-mono text-xs">installation-key.txt</span>.</>,
         ]} />
@@ -77,7 +77,7 @@ export default function AgentInstall() {
           <>Copy the zip to the computer and <b>unzip</b> it (right-click › Extract All). Do not run it from inside the zip.</>,
           <>Double-click <b>Install IT Hub Agent.cmd</b> and allow the administrator prompt. The employee notice is shown; the agent installs and checks in.</>,
           <>Or, from an <b>Administrator Command Prompt</b> in the unzipped folder (the key is in installation-key.txt):<Cmd c="install.cmd" /><span className="text-xs text-muted-foreground">or give the key directly:</span><Cmd c="install.cmd ABCD-EFGH-JKLM-NPQR" /></>,
-          <>Within a minute the device appears in <Link href="/asset-agents" className="underline">Device Health</Link> and the key shows <b>Installed</b>.</>,
+          <>Within a minute the device appears in <Link href="/asset-agents" className="underline">Devices &amp; Health</Link> and the key shows <b>Installed</b>.</>,
         ]} />
       </Section>
 
@@ -92,7 +92,7 @@ export default function AgentInstall() {
               <div><b>Uninstall command</b><Cmd c="powershell.exe -ExecutionPolicy Bypass -File Uninstall-ITHubAgent.ps1" /></div>
               <div><b>Install behaviour:</b> System · <b>Detection rule:</b> File exists <span className="font-mono">C:\ProgramData\ITHubAgent\ITHubAgent.ps1</span></div>
             </div></>,
-          <>Assign it to the device group(s) as <b>Required</b>. Watch progress in Device Health and in the key's device count.</>,
+          <>Assign it to the device group(s) as <b>Required</b>. Watch progress in Devices &amp; Health and in the key's device count.</>,
         ]} />
         <div className="text-sm font-semibold pt-1">SCCM, RMM tool or Group Policy start-up script</div>
         <p className="text-sm">Put the unzipped bulk-key folder on a network share that computers can read, and run as SYSTEM:</p>
@@ -102,7 +102,7 @@ export default function AgentInstall() {
 
       <Section id="check" icon={CheckCircle2} title="4. Check it works">
         <ul className="text-sm space-y-1.5 list-disc ml-5">
-          <li>IT Hub: the device shows in Device Health as <b>Online</b>, with the employee and asset linked.</li>
+          <li>IT Hub: the device shows in Devices &amp; Health as <b>Online</b>, with the employee and asset linked.</li>
           <li>On the computer: Task Scheduler › “IT Hub Agent” and “IT Hub Agent Usage”; the NIYTRI icon sits in the system tray.</li>
           <li>Run a check-in now (Administrator Command Prompt):<Cmd c={'schtasks /run /tn "IT Hub Agent"'} /></li>
           <li>Log file: <span className="font-mono text-xs">C:\ProgramData\ITHubAgent\agent.log</span></li>
@@ -115,7 +115,7 @@ export default function AgentInstall() {
           <><b>From Windows:</b> Settings › Apps › Installed apps › <b>IT Hub Agent</b> (publisher NIYTRI Technologies) › Uninstall.</>,
           <><b>Or from an Administrator Command Prompt / PowerShell:</b><Cmd c="powershell -ExecutionPolicy Bypass -File C:\ProgramData\ITHubAgent\Uninstall-ITHubAgent.ps1" /><span className="text-xs text-muted-foreground">with a reason recorded in IT Hub:</span><Cmd c={'powershell -ExecutionPolicy Bypass -File C:\\ProgramData\\ITHubAgent\\Uninstall-ITHubAgent.ps1 -Reason "Laptop returned"'} /></>,
           <><b>Many computers:</b> in Intune set the app assignment to <b>Uninstall</b> (it runs the uninstall command above); with SCCM / RMM run the same command as SYSTEM.</>,
-          <>In IT Hub › <Link href="/asset-agents" className="underline">Device Health</Link>, open the device and remove (or retire) it so it no longer counts as offline. Disable any unused key in <Link href="/asset-agents/keys" className="underline">Installation keys</Link>.</>,
+          <>In IT Hub › <Link href="/asset-agents" className="underline">Devices &amp; Health</Link>, open the device and remove (or retire) it so it no longer counts as offline. Disable any unused key in <Link href="/asset-agents/keys" className="underline">Installation keys</Link>.</>,
         ]} />
         <p className="text-xs text-muted-foreground">The uninstaller stops the agent, removes its scheduled tasks, the folder C:\ProgramData\ITHubAgent and the Apps entry.</p>
       </Section>
@@ -123,9 +123,9 @@ export default function AgentInstall() {
       <Section id="help" icon={LifeBuoy} title="Troubleshooting">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
           {[["“Key refused”", "The key is used, expired or disabled, or a personal key issued for an asset is run on a computer with a different serial number. Create a new key."],
-            ["Nothing appears in Device Health", `Check the computer can open ${url} in a browser (proxy / firewall must allow HTTPS to it), then run the check-in command and read agent.log.`],
+            ["Nothing appears in Devices & Health", `Check the computer can open ${url} in a browser (proxy / firewall must allow HTTPS to it), then run the check-in command and read agent.log.`],
             ["Installer closes at once", "Unzip first, then run as administrator. On a locked-down PC use the Administrator Command Prompt method."],
-            ["Moved to a new user", "No re-install needed — change the employee / asset link on the device in Device Health."]].map(([t, d]) =>
+            ["Moved to a new user", "No re-install needed — change the employee / asset link on the device in Devices & Health."]].map(([t, d]) =>
             <div key={t} className="rounded-lg border p-3"><div className="font-semibold">{t}</div><div className="text-xs text-muted-foreground mt-0.5">{d}</div></div>)}
         </div>
         <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50/60 dark:bg-emerald-900/10 p-3 text-xs"><ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" /><span><b>Privacy (DPDP):</b> the agent records device health and how long the device is actively used, including which applications are in use. It never collects keystrokes, screenshots, window titles, browsing history or file contents. Employees see a notice at installation.</span></div>

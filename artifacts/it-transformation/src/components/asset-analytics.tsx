@@ -192,7 +192,7 @@ function InsightsTab({ all }: { all: any[] }) {
         <div className="text-xs text-muted-foreground">{reporting.length} of {endpoints.length} laptops / desktops / servers report ({pct(reporting.length, endpoints.length)}% coverage)</div>
         <div className="h-2 rounded bg-muted overflow-hidden flex">{[["Healthy", "#10b981"], ["Warning", "#f59e0b"], ["Critical", "#ef4444"], ["Offline", "#94a3b8"]].map(([s, c]) => hs(s) ? <div key={s} style={{ width: `${hs(s) / Math.max(1, endpoints.length) * 100}%`, background: c }} /> : null)}</div>
         <div className="grid grid-cols-2 gap-1 text-xs">{["Healthy", "Warning", "Critical", "Offline"].map(s => <div key={s} className="flex justify-between"><span className="text-muted-foreground">{s}</span><b>{hs(s)}</b></div>)}<div className="flex justify-between"><span className="text-muted-foreground">No agent</span><b>{endpoints.length - reporting.length}</b></div><div className="flex justify-between"><span className="text-muted-foreground">Idle 14+ days</span><b>{idle.length}</b></div></div>
-        <Link href="/asset-agents"><span className="text-xs text-primary hover:underline cursor-pointer">Open Device Health →</span></Link>
+        <Link href="/asset-agents"><span className="text-xs text-primary hover:underline cursor-pointer">Open Devices &amp; Health →</span></Link>
       </CardContent></Card>
       <Card><CardContent className="p-4 space-y-2">
         <div className="text-sm font-semibold flex items-center gap-1.5"><CalendarClock className="w-4 h-4 text-primary" />Age profile</div>

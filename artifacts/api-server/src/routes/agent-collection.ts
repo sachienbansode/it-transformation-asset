@@ -12,7 +12,7 @@ const router = Router();
 const rowsOf = (r: any) => (r.rows ?? r) as any[];
 const fail = (res: Response, code: number, error: string) => res.status(code).json({ error });
 const wrap = (fn: (req: Request, res: Response) => Promise<any>) => async (req: Request, res: Response) => { try { await fn(req, res); } catch (e: any) { if (!res.headersSent) fail(res, e?.status || 500, e?.message || String(e)); } };
-const canView = async (req: Request) => { const a = await getAccess(req); return !!a && (a.isAdmin || can(a, "soc", "read")); };   // 2.34: data collection is part of NIYTRI SOC
+const canView = async (req: Request) => { const a = await getAccess(req); return !!a && (a.isAdmin || can(a, "agent", "read") || can(a, "soc", "read")); };   // 2.35: data collection is in NIYTRI Agent (SOC can view)
 const canAgent = async (req: Request, w = false) => { const a = await getAccess(req); return !!a && (a.isAdmin || can(a, "agent", w ? "write" : "read")); };   // 2.34: Agent Admin
 const EMP = sql`coalesce(CASE WHEN s.status = 'Allocated' THEN s.owner_id END, g.user_id)`;
 

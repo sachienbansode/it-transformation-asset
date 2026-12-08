@@ -41,7 +41,7 @@ export default function AgentCollection() {
   return (
     <div className="space-y-5 max-w-5xl" data-testid="agent-collection">
       <div>
-        <Link href="/asset-agents" className="text-xs text-muted-foreground hover:underline inline-flex items-center gap-1"><ArrowLeft className="w-3 h-3" />Device Health</Link>
+        <Link href="/asset-agents" className="text-xs text-muted-foreground hover:underline inline-flex items-center gap-1"><ArrowLeft className="w-3 h-3" />Devices &amp; Health</Link>
         <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2"><Database className="w-6 h-6 text-[#2D7FF9]" />Data collection</h1>
         <p className="text-sm text-muted-foreground">What the NIYTRI agent collects from devices and what IT Hub shows. Switching an item off stops collecting it and hides what was already collected — the data stays in the database and is shown again when switched back on. {edit ? "" : "Only the Super Admin can change these settings."}</p>
       </div>
