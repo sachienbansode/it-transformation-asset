@@ -2,6 +2,12 @@
  *  Add a new entry at the top whenever $AgentVersion in agent/ITHubAgent.ps1 changes. */
 export type AgentChange = { version: string; date: string; title: string; items: string[]; upgrade?: string };
 export const AGENT_CHANGES: AgentChange[] = [
+  { version: "1.5.1", date: "2026-12-08", title: "Temporary USB access",
+    items: ["Turns USB on for an approved window (at most 3 hours) and back to the device policy when it ends", "Switches USB back by itself at the end time even when the computer is offline"], upgrade: "Automatic." },
+  { version: "1.5.0", date: "2026-12-08", title: "NIYTRI device policies",
+    items: ["Applies device policies like Group Policy: screen lock, USB storage (allow / read only / block), Remote Desktop, Guest account, Autorun, Windows Firewall", "Website control in Chrome, Edge and Firefox: blocked categories, extra blocked sites, always-allowed sites", "Reports Applied / Failed for every setting with the error"], upgrade: "Automatic." },
+  { version: "1.4.0", date: "2026-12-05", title: "Screen lock from the device policy",
+    items: ["Sets the Windows inactivity screen lock required by the device policy"], upgrade: "Automatic." },
   { version: "1.3.0", date: "2026-11-30", title: "Sign-in activity",
     items: ["Sign-ins and sign-outs (at the device, Remote Desktop, cached) and failed sign-in attempts with the reason, from the Windows Security log", "Screen lock / unlock when allowed by the administrator", "Collects only what the administrator allows (Data collection settings)"],
     upgrade: "Automatic." },

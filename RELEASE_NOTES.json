@@ -1,4 +1,7 @@
 {
+ "2.39": [
+  "About page lists every module and feature, including NIYTRI Agent (device policies, BFSI defaults, history, website control, compliance report, temporary USB access), NIYTRI SOC (RED alerts, e-mail groups, investigation trail, reports), policy read / accept groups, supporting files, PDF exports, asset reassignment and the new roles; agent version history now shows 1.4.0, 1.5.0 and 1.5.1."
+ ],
  "2.38": [
   "Seven default device policies (as Drafts — nothing reaches computers until approved): Employee — BFSI baseline (most restricted, everyone), HOD, CXO, IT team, Dealing room / trading desk (strictest), Interns / contractors / vendors (time-bound) and Servers (hardening). New roles HOD and CXO (give no screen access; used to target the policies).",
   "Device Policies list: search, status filter, 10 per page, employee search (pick a person → what applies to their computer and from which policy), BFSI default badge, last changed when / by whom, unapproved changes spelled out, History button on every policy.",
