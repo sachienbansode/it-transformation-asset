@@ -1,4 +1,12 @@
 {
+ "2.38": [
+  "Seven default device policies (as Drafts — nothing reaches computers until approved): Employee — BFSI baseline (most restricted, everyone), HOD, CXO, IT team, Dealing room / trading desk (strictest), Interns / contractors / vendors (time-bound) and Servers (hardening). New roles HOD and CXO (give no screen access; used to target the policies).",
+  "Device Policies list: search, status filter, 10 per page, employee search (pick a person → what applies to their computer and from which policy), BFSI default badge, last changed when / by whom, unapproved changes spelled out, History button on every policy.",
+  "History of every policy: create, edit, submit, approve, send back, push, unpublish, clone — when, who and exactly what changed (e.g. “USB storage: Read only → Blocked”), plus every published version with its changes. PDF and CSV.",
+  "Compliance Report (NIYTRI Agent › Compliance Report): by role — people, computers, % compliant, policies applied and the settings most often missing; then every computer with the policies applied and, per setting, what is required, from which policy and whether the computer has it (Compliant / Failed with the error / Pending / Not reported). PDF and CSV of every setting.",
+  "Temporary USB access: employees ask on My Device for their own computer (read and copy or read only, 15 min to 3 hours, now or a chosen time, with a reason). Agent Admin / Super Admin approves (can shorten, never extend; never their own request), sends back with a reason, revokes, or grants directly. USB turns on for the window and back to the device policy when it ends — the server asks the computer to report and agent 1.5.1 also switches it back by itself, even offline. Notifications both ways; every step in the Agent Audit Trail; 3-hour limit enforced in the database too.",
+  "Agent 1.5.1 (devices update themselves): ends temporary USB access on time even without a connection."
+ ],
  "2.37": [
   "The ₹ Lakh / Crore / Million button in the top bar now shows only on screens with amounts: Executive Dashboard, Applications, Roadmap, Retirements, Asset Dashboard, Contracts & AMC, Licences and Depreciation."
  ],

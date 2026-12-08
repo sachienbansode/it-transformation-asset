@@ -5,6 +5,7 @@ import assetAgentRouter, { publicAgentRouter } from "./asset-agent";
 import policiesRouter, { policyGate } from "./policies";
 import socRouter from "./soc";
 import agentPoliciesRouter from "./agent-policies";
+import agentUsbRouter, { startUsbTimer } from "./agent-usb";
 import { startSocScan } from "../lib/soc";
 import deviceSupportRouter from "./device-support";
 import deviceDataRouter from "./device-data";
@@ -146,7 +147,9 @@ router.use(deviceComplianceRouter);
 router.use(policiesRouter);
 router.use(socRouter);   // 2.33 NIYTRI SOC
 router.use(agentPoliciesRouter);   // 2.35 NIYTRI Agent
+router.use(agentUsbRouter);   // 2.38 temporary USB access
 startSocScan();
+startUsbTimer();
 router.use(checklistRouter);
 router.use(roadmapRouter);
 router.use(applicationsRouter);

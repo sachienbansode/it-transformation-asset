@@ -9,7 +9,7 @@
 #>
 param([switch]$Collect, [switch]$UsageMonitor, [switch]$Pulse, [switch]$Once)
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '1.5.0'
+$AgentVersion = '1.5.1'
 $Root = Join-Path $env:ProgramData 'ITHubAgent'
 $UsageDir = Join-Path $Root 'usage'
 $ConfigFile = Join-Path $Root 'config.json'      # readable by users (URL, settings)
@@ -23,6 +23,22 @@ function Log($m) {
   } catch { }
 }
 function Try-Get([scriptblock]$b, $default = $null) { try { & $b } catch { $default } }
+# 1.5.1 (ITH-245) temporary USB access: when an approved window ends, put USB back to the device policy by itself,
+# even if IT Hub cannot be reached (laptop offline). usb-temp.json is written when the window is applied.
+function Set-UsbMode([string]$mode) {
+  $rk = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\RemovableStorageDevices'; $dk = "$rk\{53f5630d-b6bf-11d0-94f2-00a0c91efb8b}"
+  foreach ($k in $rk, $dk) { if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null } }
+  switch ($mode) {
+    'block'    { New-ItemProperty $rk 'Deny_All' -Value 1 -PropertyType DWord -Force | Out-Null; New-ItemProperty $dk 'Deny_Write' -Value 1 -PropertyType DWord -Force | Out-Null }
+    'readonly' { New-ItemProperty $rk 'Deny_All' -Value 0 -PropertyType DWord -Force | Out-Null; New-ItemProperty $dk 'Deny_Write' -Value 1 -PropertyType DWord -Force | Out-Null; New-ItemProperty $dk 'Deny_Read' -Value 0 -PropertyType DWord -Force | Out-Null }
+    default    { New-ItemProperty $rk 'Deny_All' -Value 0 -PropertyType DWord -Force | Out-Null; New-ItemProperty $dk 'Deny_Write' -Value 0 -PropertyType DWord -Force | Out-Null; New-ItemProperty $dk 'Deny_Read' -Value 0 -PropertyType DWord -Force | Out-Null }
+  }
+}
+$usbTempFile = Join-Path $Root 'usb-temp.json'
+$ut = Try-Get { Get-Content $usbTempFile -Raw | ConvertFrom-Json }
+if ($ut -and $ut.until -and ([datetime]::Parse($ut.until).ToUniversalTime() -le (Get-Date).ToUniversalTime())) {
+  try { Set-UsbMode "$($ut.after)"; Remove-Item $usbTempFile -Force -ErrorAction SilentlyContinue; Log "Temporary USB access ended at $($ut.until) - USB back to '$($ut.after)'" } catch { Log "Could not end temporary USB access: $($_.Exception.Message)" }
+}
 # Signed requests (1.2.0+): every call to IT Hub carries time, a one-time nonce and an HMAC-SHA256 signature made with
 # SHA-256(token) as the key over "time`nnonce`nMETHOD`n/agent/v1/...`nSHA-256(body)". A copied or replayed request is refused.
 function Hex([byte[]]$b) { -join ($b | ForEach-Object { $_.ToString('x2') }) }
@@ -387,6 +403,8 @@ try {
           'readonly' { Set-Reg $rk 'Deny_All' 0; Set-Reg $dk 'Deny_Write' 1; Set-Reg $dk 'Deny_Read' 0 }
           'allow'    { Set-Reg $rk 'Deny_All' 0; Set-Reg $dk 'Deny_Write' 0; Set-Reg $dk 'Deny_Read' 0 }
         }
+        if ($e.usbUntil) { @{ until = "$($e.usbUntil)"; after = "$($e.usbAfter)" } | ConvertTo-Json -Compress | Set-Content -Path $usbTempFile -Encoding UTF8; Log "Temporary USB access ($($e.usb)) until $($e.usbUntil)" }
+        elseif (Test-Path $usbTempFile) { Remove-Item $usbTempFile -Force -ErrorAction SilentlyContinue }
         $res.usb = 'ok' } catch { $res.usb = "error: $($_.Exception.Message)" }
     }
     if ($e.rdp) { try { Set-Reg 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' 'fDenyTSConnections' $(if ("$($e.rdp)" -eq 'off') { 1 } else { 0 }); $res.rdp = 'ok' } catch { $res.rdp = "error: $($_.Exception.Message)" } }

@@ -12,10 +12,10 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { SearchMulti } from "@/components/search-select";
+import { SearchMulti, SearchSelect } from "@/components/search-select";
 import { PdfButton } from "@/components/pdf-button";
 import { reasonDialog } from "@/components/confirm-dialog";
-import { ShieldCheck, Globe, Plus, Send, CheckCircle2, XCircle, Clock, RefreshCw, Download, Search, ScrollText, Loader2, Undo2, Monitor, Usb, Lock, Copy } from "lucide-react";
+import { ShieldCheck, Globe, Plus, Send, CheckCircle2, XCircle, Clock, RefreshCw, Download, Search, ScrollText, Loader2, Undo2, Monitor, Usb, Lock, Copy, History, FileBarChart } from "lucide-react";
 
 const ST: Record<string, string> = { Draft: "bg-muted text-muted-foreground", "Awaiting approval": "bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-300", Published: "bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-300", Unpublished: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300" };
 const DS: Record<string, string> = { Applied: "text-emerald-700", Failed: "text-red-600 font-semibold", Pending: "text-amber-700" };
@@ -42,8 +42,10 @@ export function AgentPolicies() {
   const { toast } = useToast(); const qc = useQueryClient();
   const { data, isLoading, error } = useQuery<any>({ queryKey: ["agent-policies"], queryFn: () => apiFetch("/agent-policies") });
   const { data: opts } = useQuery<any>({ queryKey: ["agent-policy-options"], queryFn: () => apiFetch("/agent-policy-options") });
-  const [edit, setEdit] = useState<any>(null); const [view, setView] = useState<any>(null);
-  const reload = () => { qc.invalidateQueries({ queryKey: ["agent-policies"] }); qc.invalidateQueries({ queryKey: ["agent-policy-devices"] }); };
+  const [edit, setEdit] = useState<any>(null); const [view, setView] = useState<any>(null); const [hist, setHist] = useState<any>(null);
+  const [q, setQ] = useState(""); const [stF, setStF] = useState(""); const [emp, setEmp] = useState(""); const [page, setPage] = useState(1);
+  const { data: stat } = useQuery<any>({ queryKey: ["agent-policy-status"], queryFn: () => apiFetch("/agent-policy-status"), enabled: !!emp });
+  const reload = () => { qc.invalidateQueries({ queryKey: ["agent-policies"] }); qc.invalidateQueries({ queryKey: ["agent-policy-devices"] }); qc.invalidateQueries({ queryKey: ["agent-policy-status"] }); };
   async function clone(p: any) {
     try { const r = await apiFetch<any>(`/agent-policies/${p.id}/clone`, { method: "POST", headers: { "X-No-Confirm": "1" }, body: "{}" });
       const src = p.published || p.draft || {};
@@ -59,34 +61,77 @@ export function AgentPolicies() {
     catch (e: any) { if (!e?.cancelled) toast({ title: "Not done", description: e.message, variant: "destructive" }); }
   }
   if (error) return <div className="p-6 text-sm text-red-600">{(error as Error).message}</div>;
-  const ps: any[] = data?.policies || [];
+  const all: any[] = data?.policies || []; const qq = q.trim().toLowerCase();
+  const empDevs: any[] = emp ? (stat?.rows || []).filter((r: any) => String(r.employeeId) === emp) : [];
+  const empDevIds = new Set(empDevs.map(d => d.id));
+  const ps0 = all.filter(p => (!stF || p.status === stF) && (!qq || [p.name, p.code, p.summary, p.description].some(x => String(x || "").toLowerCase().includes(qq)))
+    && (!emp || (p.deviceIds || []).some((i: number) => empDevIds.has(i)) || ((p.published || p.draft)?.audience?.users || []).map(String).includes(emp)));
+  const PAGE = 10; const pages = Math.max(1, Math.ceil(ps0.length / PAGE)); const pg = Math.min(page, pages); const ps = ps0.slice((pg - 1) * PAGE, pg * PAGE);
+  const empName = emp ? (opts?.people || []).find((o: any) => o.value === emp)?.label : "";
   return <div className="space-y-4 max-w-7xl" data-testid="agent-policies">
     <Head icon={ShieldCheck} title="Device Policies" sub="Settings the NIYTRI agent applies on Windows computers — like Group Policy. Make as many policies as you need (e.g. one for everyone, stricter ones for chosen departments, roles, employees or devices); for each setting the most specific policy wins. Clone a policy to start a new one from it."
       right={data?.canEdit && <Button className="gap-2" onClick={() => setEdit({ name: "", settings: {}, audience: { all: true }, priority: 100 })} data-testid="agp-new"><Plus className="w-4 h-4" />New device policy</Button>} />
     {data && <div className="text-xs text-muted-foreground rounded-md border px-3 py-2">How it works: create → submit → {data.makerChecker ? "a second person (Super Admin / Agent Admin) approves" : "Super Admin / Agent Admin publishes"} → every device gets it within about a minute (or at its next report). Each device reports Applied / Failed. Needs agent 1.5.0 (devices update themselves).
       {data.canSettings && <MakerChecker on={data.makerChecker} onDone={reload} />}</div>}
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="relative w-64"><Search className="w-4 h-4 absolute left-2.5 top-2.5 text-muted-foreground" /><Input className="pl-8 h-9" placeholder="Search policy name, code, setting…" value={q} onChange={e => { setQ(e.target.value); setPage(1); }} data-testid="agp-search" /></div>
+      <div className="w-72"><SearchSelect options={[{ value: "", label: "Any employee" }, ...(opts?.people || [])]} value={emp} onChange={v => { setEmp(v); setPage(1); }} placeholder="Employee — which policies apply" testId="agp-emp" /></div>
+      <div className="flex gap-1">{["", "Published", "Awaiting approval", "Draft", "Unpublished"].map(x => <button key={x} onClick={() => { setStF(x); setPage(1); }} className={cn("rounded-full border px-2.5 py-1 text-xs", stF === x ? "border-primary bg-primary/10 text-primary font-semibold" : "text-muted-foreground")}>{x || "All"} ({all.filter(p => !x || p.status === x).length})</button>)}</div>
+    </div>
+    {emp && <Card data-testid="agp-emp-panel"><CardContent className="p-3 text-xs space-y-1.5"><div className="text-sm font-semibold">What applies to {String(empName || "this employee").split(" · ")[0]}</div>
+      {!empDevs.length && <div className="text-muted-foreground">No active computer with the agent is linked to this employee. Policies that name them are listed below.</div>}
+      {empDevs.map(d => <div key={d.id} className="rounded-md border p-2"><b>{d.hostname}</b> <span className={cn(DS[d.state || "Pending"])}>· {d.state || "Pending"}</span>
+        <div className="grid sm:grid-cols-2 gap-x-4 mt-1">{Object.entries(d.desired || {}).map(([k, v]: any) => <div key={k}>{LBL[k] || k}: <b>{k === "web" ? `${(v.categories || []).length} categories, ${(v.block || []).length} sites` : k === "screenLockMins" ? `${v} min` : String(v)}</b> <span className="text-muted-foreground">({(d.sources || {})[k]?.code} {(d.sources || {})[k]?.name})</span></div>)}
+          {!Object.keys(d.desired || {}).length && <span className="text-muted-foreground">No managed settings yet (device reports at its next check-in).</span>}</div></div>)}
+    </CardContent></Card>}
     <Card><CardContent className="p-0 overflow-x-auto"><table className="w-full text-sm">
       <thead><tr className="text-left text-[11px] uppercase tracking-wider text-muted-foreground border-b"><th className="p-3">Policy</th><th className="p-3">Applies to</th><th className="p-3">Settings</th><th className="p-3">Devices</th><th className="p-3">Status</th><th className="p-3 text-right">Actions</th></tr></thead>
       <tbody>{isLoading && <tr><td colSpan={6} className="p-6 text-center text-muted-foreground">Loading…</td></tr>}
         {ps.map(p => <tr key={p.id} className="border-b last:border-0 align-top">
-          <td className="p-3 min-w-[200px]"><button className="font-medium hover:underline text-left" onClick={() => setView(p)}>{p.name}</button><div className="text-xs text-muted-foreground">{p.code}{p.version ? ` · v${p.version}` : ""} · priority {(p.published || p.draft)?.priority ?? 100}{(p.published || p.draft)?.validUntil ? ` · until ${fmtDate((p.published || p.draft).validUntil)}` : ""}</div></td>
+          <td className="p-3 min-w-[200px]"><button className="font-medium hover:underline text-left" onClick={() => setView(p)}>{p.name}</button>{p.seedKey && <span className="ml-1.5 rounded bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300 px-1.5 py-0.5 text-[10px] font-semibold align-middle">BFSI default</span>}<div className="text-xs text-muted-foreground">{p.code}{p.version ? ` · v${p.version}` : ""} · priority {(p.published || p.draft)?.priority ?? 100}{(p.published || p.draft)?.validUntil ? ` · until ${fmtDate((p.published || p.draft).validUntil)}` : ""}</div></td>
           <td className="p-3 text-xs min-w-[160px]">{audText((p.published || p.draft)?.audience, opts)}</td>
-          <td className="p-3 text-xs min-w-[220px]">{p.summary}{p.status === "Published" && JSON.stringify(p.draft) !== JSON.stringify(p.published) && <div className="text-amber-700 mt-0.5">Has changes not yet approved</div>}</td>
+          <td className="p-3 text-xs min-w-[220px]">{p.summary}{p.status !== "Draft" && (p.pendingChanges || []).length > 0 && <div className="text-amber-700 mt-0.5">Changes not yet approved: {p.pendingChanges.join("; ")}</div>}{p.updatedAt && <div className="text-muted-foreground mt-0.5">Last changed {fmtDateTime(p.updatedAt)} by {String(p.updatedBy || "—").replace(/ <.*>$/, "")}</div>}</td>
           <td className="p-3 text-xs whitespace-nowrap">{p.published ? <><b>{p.devices}</b> devices<div><span className="text-emerald-700">{p.applied} applied</span>{p.pending ? <span className="text-amber-700"> · {p.pending} pending</span> : null}{p.failed ? <span className="text-red-600"> · {p.failed} failed</span> : null}</div></> : "—"}</td>
           <td className="p-3"><span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap", ST[p.status])}>{p.status}</span>{p.reviewNote && p.status !== "Published" && <div className="text-[11px] text-muted-foreground mt-1 max-w-[180px]">{p.reviewNote}</div>}</td>
           <td className="p-3"><div className="flex flex-wrap justify-end gap-1">
             {data.canEdit && p.status !== "Awaiting approval" && <Button size="sm" variant="outline" onClick={() => setEdit({ ...p, ...(p.draft || {}) })}>Edit</Button>}
+            <Button size="sm" variant="outline" className="gap-1" onClick={() => setHist(p)} data-testid={`agp-hist-${p.id}`}><History className="w-3.5 h-3.5" />History</Button>
             {data.canEdit && <Button size="sm" variant="outline" className="gap-1" onClick={() => clone(p)} title="Make a copy for another team or person" data-testid={`agp-clone-${p.id}`}><Copy className="w-3.5 h-3.5" />Clone</Button>}
-            {data.canEdit && (p.status === "Draft" || p.status === "Unpublished" || (p.status === "Published" && JSON.stringify(p.draft) !== JSON.stringify(p.published))) && <Button size="sm" variant="outline" className="gap-1" onClick={() => act(p, "submit")} data-testid={`agp-submit-${p.id}`}><Send className="w-3.5 h-3.5" />Submit</Button>}
+            {data.canEdit && (p.status === "Draft" || p.status === "Unpublished" || (p.status === "Published" && (p.pendingChanges || []).length > 0)) && <Button size="sm" variant="outline" className="gap-1" onClick={() => act(p, "submit")} data-testid={`agp-submit-${p.id}`}><Send className="w-3.5 h-3.5" />Submit</Button>}
             {data.canApprove && p.status === "Awaiting approval" && <><Button size="sm" className="gap-1" onClick={() => act(p, "approve")} data-testid={`agp-approve-${p.id}`}><CheckCircle2 className="w-3.5 h-3.5" />Approve & publish</Button><Button size="sm" variant="outline" onClick={() => act(p, "reject", true, `Send “${p.name}” back to the maker?`)}>Send back</Button></>}
             {data.canEdit && p.status === "Published" && <Button size="sm" variant="outline" className="gap-1" onClick={() => act(p, "push")} title="Ask the targeted devices to report now"><RefreshCw className="w-3.5 h-3.5" />Push now</Button>}
             {data.canApprove && p.status === "Published" && <Button size="sm" variant="ghost" className="text-red-600" onClick={() => act(p, "unpublish", true, `Unpublish “${p.name}”? Devices go back to their other policies at the next report.`)}><Undo2 className="w-3.5 h-3.5" />Unpublish</Button>}
           </div></td></tr>)}
-        {!isLoading && !ps.length && <tr><td colSpan={6} className="p-8 text-center text-muted-foreground">No device policies yet. Start with “Standard laptop” for everyone (screen lock, USB read-only, firewall on), then stricter ones for chosen teams.</td></tr>}</tbody>
+        {!isLoading && !ps.length && <tr><td colSpan={6} className="p-8 text-center text-muted-foreground">{all.length ? "Nothing matches the search." : "No device policies yet."}</td></tr>}</tbody>
     </table></CardContent></Card>
+    <Pager page={pg} pages={pages} total={ps0.length} size={PAGE} onPage={setPage} />
+    {hist && <PolicyHistory p={hist} onClose={() => setHist(null)} />}
     {edit && <PolicyEditor p={edit} data={data} opts={opts} onClose={() => setEdit(null)} onDone={reload} />}
     {view && <PolicyView p={view} data={data} opts={opts} onClose={() => setView(null)} />}
   </div>;
+}
+
+export function Pager({ page, pages, total, size, onPage }: { page: number; pages: number; total: number; size: number; onPage: (n: number) => void }) {
+  if (total <= size) return total ? <div className="text-xs text-muted-foreground">{total} shown</div> : null;
+  return <div className="flex items-center gap-2 text-xs" data-testid="pager"><span className="text-muted-foreground">{(page - 1) * size + 1}–{Math.min(page * size, total)} of {total}</span>
+    <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => onPage(page - 1)}>Previous</Button><span>Page {page} / {pages}</span><Button size="sm" variant="outline" disabled={page >= pages} onClick={() => onPage(page + 1)} data-testid="pager-next">Next</Button></div>;
+}
+const ACT: Record<string, string> = { create: "Created", edit: "Edited", submit: "Submitted for approval", publish: "Approved & published", reject: "Sent back", unpublish: "Unpublished", push: "Pushed now", clone: "Cloned (new copy)", settings: "Settings" };
+function PolicyHistory({ p, onClose }: { p: any; onClose: () => void }) {
+  const { data } = useQuery<any>({ queryKey: ["agent-policy-history", p.id], queryFn: () => apiFetch(`/agent-policies/${p.id}/history`) });
+  const ref = useRef<HTMLDivElement>(null); const rows: any[] = data?.rows || [];
+  return <Dialog open onOpenChange={o => !o && onClose()}><DialogContent className="max-w-4xl max-h-[92vh] overflow-y-auto" data-testid="agp-history">
+    <DialogHeader><DialogTitle>History — {p.name} <span className="text-sm font-normal text-muted-foreground">{p.code}</span></DialogTitle><DialogDescription>Every change: when, who, and exactly what changed. Published versions below.</DialogDescription></DialogHeader>
+    <div className="flex justify-end gap-2"><PdfButton target={ref} name={`${p.code}_history`} title={`Device policy ${p.code} — history`} label="PDF" />
+      <Button size="sm" variant="outline" className="gap-1" onClick={() => csvDl(rows.map(r => ({ ...r, at: fmtDateTime(r.at), action: ACT[r.action] || r.action, by: String(r.by || "").replace(/ <.*>$/, ""), changes: (r.changes || []).join("; ") })), [["When", "at"], ["What", "action"], ["By", "by"], ["What changed", "changes"], ["Details", "summary"]], `${p.code}_history`)}><Download className="w-4 h-4" />CSV</Button></div>
+    <div ref={ref} className="space-y-3 bg-background p-1">
+      <div className="rounded-lg border divide-y text-xs">{rows.map(r => <div key={r.id} className="px-3 py-2"><div className="flex flex-wrap gap-x-2"><b>{ACT[r.action] || r.action}</b><span className="text-muted-foreground">{fmtDateTime(r.at)} · {String(r.by || "").replace(/ <.*>$/, "")}</span></div>
+        {r.changes?.length ? <ul className="list-disc pl-5 mt-1">{r.changes.map((c: string, i: number) => <li key={i}>{c}</li>)}</ul> : <div className="text-muted-foreground mt-0.5">{r.summary}</div>}</div>)}
+        {!rows.length && <div className="p-4 text-center text-muted-foreground">No history yet.</div>}</div>
+      {(data?.versions || []).length > 0 && <div><div className="text-xs font-semibold mb-1">Published versions</div><div className="rounded-lg border divide-y text-xs">{data.versions.map((v: any) => <div key={v.version} className="px-3 py-2"><b>v{v.version}</b> · {fmtDateTime(v.publishedAt)} · approved by {String(v.approvedBy || "—").replace(/ <.*>$/, "")} (submitted by {String(v.submittedBy || "—").replace(/ <.*>$/, "")})
+        <ul className="list-disc pl-5 mt-1">{v.changes.map((c: string, i: number) => <li key={i}>{c}</li>)}</ul></div>)}</div></div>}
+    </div>
+  </DialogContent></Dialog>;
 }
 
 function MakerChecker({ on, onDone }: { on: boolean; onDone: () => void }) {
@@ -216,7 +261,7 @@ export function AgentAudit() {
   const [from, setFrom] = useState(istDay(29)); const [to, setTo] = useState(istDay()); const [q, setQ] = useState("");
   const { data, isLoading } = useQuery<any>({ queryKey: ["agent-audit", from, to, q], queryFn: () => apiFetch(`/agent-audit?${new URLSearchParams({ from, to, q })}`) });
   const rows: any[] = data?.rows || []; const ref = useRef<HTMLDivElement>(null);
-  const AREA: Record<string, string> = { agent_policy: "Device policy", device: "Device (agent report)", asset_agent: "Device / agent", asset_agent_code: "Installation key", asset_agent_alert: "Health item", agent_tracking: "Tracking rule", device_chat: "Device chat", setting: "Agent settings / data collection" };
+  const AREA: Record<string, string> = { agent_policy: "Device policy", usb_request: "USB access", device: "Device (agent report)", asset_agent: "Device / agent", asset_agent_code: "Installation key", asset_agent_alert: "Health item", agent_tracking: "Tracking rule", device_chat: "Device chat", setting: "Agent settings / data collection" };
   return <div className="space-y-3 max-w-7xl bg-background" ref={ref} data-testid="agent-audit">
     <Head icon={ScrollText} title="Agent Audit Trail" sub="Every device policy change and approval, push, key, install / uninstall, setting and data-collection change. Read-only." right={<div className="flex gap-2"><PdfButton target={ref} name="Agent_audit_trail" title="NIYTRI Agent — audit trail" subtitle={`${fmtDate(from)} to ${fmtDate(to)}`} label="PDF" />
       <Button size="sm" variant="outline" className="gap-1" onClick={() => csvDl(rows.map(r => ({ ...r, at: fmtDateTime(r.at), area: AREA[r.area] || r.area })), [["When", "at"], ["Area", "area"], ["Action", "action"], ["By", "by"], ["Details", "summary"]], "Agent_audit_trail")}><Download className="w-4 h-4" />CSV</Button></div>} />
@@ -227,4 +272,135 @@ export function AgentAudit() {
         {rows.map(r => <tr key={r.id} className="border-b last:border-0 align-top"><td className="p-2.5 text-xs whitespace-nowrap">{fmtDateTime(r.at)}</td><td className="p-2.5 text-xs">{AREA[r.area] || r.area}</td><td className="p-2.5 text-xs">{String(r.action).replace(/_/g, " ")}</td><td className="p-2.5 text-xs whitespace-nowrap">{String(r.by || "").replace(/ <.*>$/, "")}</td><td className="p-2.5 text-xs">{r.summary}</td></tr>)}
         {!isLoading && !rows.length && <tr><td colSpan={5} className="p-8 text-center text-muted-foreground">Nothing in this period.</td></tr>}</tbody></table></CardContent></Card>
   </div>;
+}
+
+/* ─── 2.38 Compliance report by role ─── */
+const RS: Record<string, string> = { Compliant: "text-emerald-700", Failed: "text-red-600 font-semibold", Pending: "text-amber-700", "Not reported": "text-slate-500", "Partly reported": "text-amber-700", "No policy": "text-slate-500" };
+export function AgentReport() {
+  const { data, isLoading } = useQuery<any>({ queryKey: ["agent-policy-report"], queryFn: () => apiFetch("/agent-policy-report") });
+  const [role, setRole] = useState(""); const [st, setSt] = useState(""); const [q, setQ] = useState(""); const [page, setPage] = useState(1); const [open, setOpen] = useState<number | null>(null);
+  const ref = useRef<HTMLDivElement>(null); const qq = q.trim().toLowerCase();
+  const rows0: any[] = (data?.rows || []).filter((r: any) => (!role || (role === "(no role)" ? !r.roles.length : r.roles.includes(role))) && (!st || r.status === st)
+    && (!qq || [r.employee, r.employeeCode, r.hostname, r.department, ...r.policies.map((p: any) => `${p.code} ${p.name}`)].some(x => String(x || "").toLowerCase().includes(qq))));
+  const PAGE = 15; const pages = Math.max(1, Math.ceil(rows0.length / PAGE)); const pg = Math.min(page, pages); const rows = rows0.slice((pg - 1) * PAGE, pg * PAGE);
+  const sum: any[] = data?.summary || []; const all: any[] = data?.rows || [];
+  const csv = () => csvDl(rows0.flatMap((r: any) => (r.settings.length ? r.settings : [{ label: "—", required: "No device policy applies", from: "", status: r.status, detail: "" }]).map((s: any) => ({
+    employee: r.employee || "(no employee)", code: r.employeeCode, department: r.department, roles: r.roles.join(", "), computer: r.hostname, agent: r.agentVersion, policies: r.policies.map((p: any) => p.code).join(" "),
+    device: r.status, setting: s.label, required: s.required, from: `${s.from} ${s.fromName || ""}`.trim(), status: s.status, detail: s.detail, last: r.lastSeenAt ? fmtDateTime(r.lastSeenAt) : "" }))),
+    [["Employee", "employee"], ["Code", "code"], ["Department", "department"], ["Roles", "roles"], ["Computer", "computer"], ["Agent", "agent"], ["Policies applied", "policies"], ["Device status", "device"], ["Setting", "setting"], ["Required", "required"], ["From policy", "from"], ["Status", "status"], ["Details", "detail"], ["Last report", "last"]], "Device_policy_compliance");
+  return <div className="space-y-3 max-w-7xl bg-background" ref={ref} data-testid="agent-report">
+    <Head icon={FileBarChart} title="Compliance Report" sub="By role: which device policies apply to each person's computer, what each policy requires, what the computer has applied, and what is missing."
+      right={<div className="flex gap-2"><PdfButton target={ref} name="Device_policy_compliance" title="NIYTRI Agent — device policy compliance by role" subtitle={data?.at ? `As of ${fmtDateTime(data.at)}` : ""} label="PDF" /><Button size="sm" variant="outline" className="gap-1" onClick={csv} data-testid="rep-csv"><Download className="w-4 h-4" />CSV (every setting)</Button></div>} />
+    <div className="grid grid-cols-2 md:grid-cols-5 gap-2">{[["Computers", all.length, ""], ["Compliant", all.filter(r => r.status === "Compliant").length, "Compliant"], ["Failed", all.filter(r => r.status === "Failed").length, "Failed"], ["Pending / not reported", all.filter(r => ["Pending", "Not reported", "Partly reported"].includes(r.status)).length, "Pending"], ["No policy", all.filter(r => r.status === "No policy").length, "No policy"]].map(([l, v, k]) =>
+      <button key={l as string} onClick={() => { setSt(st === k ? "" : k as string); setPage(1); }} className={cn("rounded-md border p-2.5 text-left", st === k && k && "border-primary bg-primary/5")}><div className="text-[11px] text-muted-foreground">{l}</div><div className={cn("text-xl font-bold", RS[k as string])}>{v}</div></button>)}</div>
+    <Card><CardContent className="p-0 overflow-x-auto"><div className="px-3 pt-3 text-sm font-semibold">By role</div><table className="w-full text-sm" data-testid="rep-roles">
+      <thead><tr className="text-left text-[11px] uppercase tracking-wider text-muted-foreground border-b"><th className="p-2.5">Role</th><th className="p-2.5">People</th><th className="p-2.5">Computers</th><th className="p-2.5">Compliant</th><th className="p-2.5">Not fully</th><th className="p-2.5">Policies applied</th><th className="p-2.5">Most missing</th></tr></thead>
+      <tbody>{isLoading && <tr><td colSpan={7} className="p-6 text-center text-muted-foreground">Loading…</td></tr>}
+        {sum.map(g => <tr key={g.role} className={cn("border-b last:border-0 align-top cursor-pointer hover:bg-muted/40", role === g.role && "bg-primary/5")} onClick={() => { setRole(role === g.role ? "" : g.role); setPage(1); }}>
+          <td className="p-2.5 font-medium">{g.role}</td><td className="p-2.5">{g.employees}</td><td className="p-2.5">{g.devices}</td>
+          <td className="p-2.5"><b className={g.pct === 100 ? "text-emerald-700" : g.pct >= 70 ? "text-amber-700" : "text-red-600"}>{g.pct}%</b> <span className="text-xs text-muted-foreground">({g.compliant})</span></td>
+          <td className="p-2.5 text-xs">{g.partial ? `${g.partial} failed / pending` : ""}{g.notReported ? `${g.partial ? " · " : ""}${g.notReported} not reported` : ""}{g.noPolicy ? ` · ${g.noPolicy} no policy` : ""}{!g.partial && !g.notReported && !g.noPolicy ? "—" : ""}</td>
+          <td className="p-2.5 text-xs">{g.policies.join(", ") || "—"}</td><td className="p-2.5 text-xs">{g.missing.slice(0, 4).join(", ") || "—"}</td></tr>)}</tbody></table></CardContent></Card>
+    <div className="flex flex-wrap items-center gap-2"><div className="relative w-72"><Search className="w-4 h-4 absolute left-2.5 top-2.5 text-muted-foreground" /><Input className="pl-8 h-9" placeholder="Employee, code, computer, department, policy…" value={q} onChange={e => { setQ(e.target.value); setPage(1); }} data-testid="rep-search" /></div>
+      {role && <span className="text-xs rounded-full border px-2.5 py-1">Role: <b>{role}</b> <button className="ml-1 text-muted-foreground" onClick={() => setRole("")}>✕</button></span>}
+      {st && <span className="text-xs rounded-full border px-2.5 py-1">Status: <b>{st}</b> <button className="ml-1 text-muted-foreground" onClick={() => setSt("")}>✕</button></span>}</div>
+    <Card><CardContent className="p-0 overflow-x-auto"><table className="w-full text-sm" data-testid="rep-rows">
+      <thead><tr className="text-left text-[11px] uppercase tracking-wider text-muted-foreground border-b"><th className="p-2.5">Employee</th><th className="p-2.5">Computer</th><th className="p-2.5">Policies applied</th><th className="p-2.5">Status</th><th className="p-2.5">Missing / not compliant</th></tr></thead>
+      <tbody>{rows.map(r => <React.Fragment key={r.agentId}><tr className="border-b align-top cursor-pointer hover:bg-muted/40" onClick={() => setOpen(open === r.agentId ? null : r.agentId)}>
+        <td className="p-2.5">{r.employee || <span className="text-muted-foreground">(no employee)</span>}<div className="text-xs text-muted-foreground">{[r.employeeCode, r.department, r.roles.join(", ")].filter(Boolean).join(" · ")}</div></td>
+        <td className="p-2.5 text-xs">{r.hostname}<div className="text-muted-foreground">agent {r.agentVersion || "—"}</div></td>
+        <td className="p-2.5 text-xs">{r.policies.map((p: any) => `${p.code} ${p.name}`).join(", ") || "—"}</td>
+        <td className={cn("p-2.5 text-xs whitespace-nowrap", RS[r.status])}>{r.status}<div className="text-muted-foreground font-normal">{r.compliant}/{r.total} settings</div></td>
+        <td className="p-2.5 text-xs">{r.missing.join(", ") || "—"}</td></tr>
+        {open === r.agentId && <tr className="border-b bg-muted/30"><td colSpan={5} className="p-2.5"><table className="w-full text-xs"><thead><tr className="text-left text-muted-foreground"><th className="p-1">Setting</th><th className="p-1">Required</th><th className="p-1">From policy</th><th className="p-1">On the computer</th></tr></thead>
+          <tbody>{r.settings.map((s: any) => <tr key={s.key}><td className="p-1">{s.label}</td><td className="p-1 font-medium">{s.required}</td><td className="p-1">{s.from} {s.fromName}</td><td className={cn("p-1", RS[s.status])}>{s.status}{s.detail && <span className="text-muted-foreground font-normal"> — {s.detail}</span>}</td></tr>)}
+            {!r.settings.length && <tr><td colSpan={4} className="p-1 text-muted-foreground">No published device policy applies to this computer.</td></tr>}</tbody></table></td></tr>}</React.Fragment>)}
+        {!isLoading && !rows.length && <tr><td colSpan={5} className="p-6 text-center text-muted-foreground">Nothing matches.</td></tr>}</tbody></table></CardContent></Card>
+    <Pager page={pg} pages={pages} total={rows0.length} size={PAGE} onPage={setPage} />
+  </div>;
+}
+
+/* ─── 2.38 Temporary USB access (IT) ─── */
+const US: Record<string, string> = { Pending: "bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-300", Approved: "bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-300", Rejected: "bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-300", Revoked: "bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-300", Expired: "bg-muted text-muted-foreground", Cancelled: "bg-muted text-muted-foreground" };
+const usbState = (r: any) => r.status === "Approved" ? (new Date(r.startsAt).getTime() > Date.now() ? "Approved — starts later" : "Active now") : r.status;
+const dur = (m: number) => m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}` : `${m} min`;
+export const USB_MINUTES = [15, 30, 60, 90, 120, 180];
+function UsbForm({ devices, onSubmit, busy, direct }: { devices: any[]; onSubmit: (b: any) => void; busy: boolean; direct?: boolean }) {
+  const [f, setF] = useState<any>({ agentId: devices.length === 1 ? String(devices[0].value ?? devices[0].id) : "", minutes: 60, mode: "allow", when: "now", startAt: "", reason: "" });
+  return <div className="grid gap-2 text-sm" data-testid="usb-form">
+    <div className="grid sm:grid-cols-2 gap-2">
+      <div className="space-y-1"><div className="text-xs font-medium">Computer</div>{direct ? <SearchSelect options={devices} value={f.agentId} onChange={v => setF({ ...f, agentId: v })} placeholder="Choose computer…" testId="usb-device" />
+        : <select className="h-9 w-full rounded-md border bg-background px-2" value={f.agentId} onChange={e => setF({ ...f, agentId: e.target.value })} data-testid="usb-device"><option value="">Choose…</option>{devices.map((d: any) => <option key={d.id} value={d.id}>{d.hostname}</option>)}</select>}</div>
+      <div className="space-y-1"><div className="text-xs font-medium">USB access</div><select className="h-9 w-full rounded-md border bg-background px-2" value={f.mode} onChange={e => setF({ ...f, mode: e.target.value })} data-testid="usb-mode"><option value="allow">Read and copy files</option><option value="readonly">Read only (open files from USB)</option></select></div>
+      <div className="space-y-1"><div className="text-xs font-medium">For how long (max 3 hours)</div><select className="h-9 w-full rounded-md border bg-background px-2" value={f.minutes} onChange={e => setF({ ...f, minutes: Number(e.target.value) })} data-testid="usb-minutes">{USB_MINUTES.map(m => <option key={m} value={m}>{dur(m)}</option>)}</select></div>
+      <div className="space-y-1"><div className="text-xs font-medium">From</div><div className="flex gap-2"><select className="h-9 rounded-md border bg-background px-2" value={f.when} onChange={e => setF({ ...f, when: e.target.value })} data-testid="usb-when"><option value="now">{direct ? "Now" : "As soon as approved"}</option><option value="later">A chosen time</option></select>
+        {f.when === "later" && <Input type="datetime-local" className="h-9" value={f.startAt} onChange={e => setF({ ...f, startAt: e.target.value })} data-testid="usb-start" />}</div></div>
+    </div>
+    <div className="space-y-1"><div className="text-xs font-medium">Why is USB needed? *</div><Textarea rows={2} value={f.reason} onChange={e => setF({ ...f, reason: e.target.value })} placeholder="e.g. copy signed KYC scans from the branch scanner pen drive" data-testid="usb-reason" /></div>
+    <div className="text-[11px] text-muted-foreground">USB switches off by itself when the window ends, even if the computer is offline. Every request and decision is in the audit trail.</div>
+    <div><Button disabled={busy || !f.agentId || f.reason.trim().length < 10 || (f.when === "later" && !f.startAt)} onClick={() => onSubmit({ agentId: Number(f.agentId), minutes: f.minutes, mode: f.mode, reason: f.reason, startAt: f.when === "later" && f.startAt ? new Date(f.startAt).toISOString() : null })} data-testid="usb-submit">{busy && <Loader2 className="w-4 h-4 mr-1 animate-spin" />}{direct ? "Grant USB access" : "Send request"}</Button></div>
+  </div>;
+}
+export function AgentUsb() {
+  const { toast } = useToast(); const qc = useQueryClient();
+  const { data, isLoading } = useQuery<any>({ queryKey: ["usb-requests"], queryFn: () => apiFetch("/usb-requests"), refetchInterval: 30_000 });
+  const [tab, setTab] = useState("Pending"); const [q, setQ] = useState(""); const [page, setPage] = useState(1); const [grant, setGrant] = useState(false); const [busy, setBusy] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const reload = () => qc.invalidateQueries({ queryKey: ["usb-requests"] });
+  const all: any[] = data?.rows || []; const qq = q.trim().toLowerCase();
+  const inTab = (r: any) => tab === "Pending" ? r.status === "Pending" : tab === "Active" ? r.status === "Approved" : !["Pending", "Approved"].includes(r.status);
+  const rows0 = all.filter(r => inTab(r) && (!qq || [r.code, r.employee, r.employeeCode, r.hostname, r.reason, r.requestedBy].some(x => String(x || "").toLowerCase().includes(qq))));
+  const PAGE = 15; const pages = Math.max(1, Math.ceil(rows0.length / PAGE)); const pg = Math.min(page, pages); const rows = rows0.slice((pg - 1) * PAGE, pg * PAGE);
+  async function act(r: any, action: string) {
+    let body: any = {};
+    if (action !== "approve") { const n = await reasonDialog(action === "reject" ? `Not approve ${r.code}?` : `End USB access ${r.code} now?`, { title: action === "reject" ? "Not approve" : "Revoke USB access", confirmText: action === "reject" ? "Not approve" : "Revoke now", destructive: true, label: "Reason (the employee sees it)", minLength: 5 }); if (!n) return; body.note = n; }
+    try { await apiFetch(`/usb-requests/${r.id}/${action}`, { method: "POST", headers: { "X-No-Confirm": "1" }, body: JSON.stringify(body) }); toast({ title: action === "approve" ? `${r.code} approved` : action === "reject" ? `${r.code} not approved` : `${r.code} revoked` }); reload(); }
+    catch (e: any) { if (!e?.cancelled) toast({ title: "Not done", description: e.message, variant: "destructive" }); }
+  }
+  async function doGrant(b: any) { setBusy(true); try { const r = await apiFetch<any>("/usb-requests/grant", { method: "POST", headers: { "X-No-Confirm": "1" }, body: JSON.stringify(b) }); toast({ title: `${r.code}: USB granted until ${fmtDateTime(r.endsAt)}` }); setGrant(false); setTab("Active"); reload(); } catch (e: any) { toast({ title: "Not granted", description: e.message, variant: "destructive" }); } finally { setBusy(false); } }
+  return <div className="space-y-3 max-w-7xl bg-background" ref={ref} data-testid="agent-usb">
+    <Head icon={Usb} title="Temporary USB Access" sub="Employees ask for USB on their own computer for up to 3 hours with a reason; the Agent Admin / Super Admin approves (never their own). USB switches back to the device policy automatically when the window ends."
+      right={<div className="flex gap-2">{data?.canApprove && <Button className="gap-2" onClick={() => setGrant(true)} data-testid="usb-grant"><Plus className="w-4 h-4" />Grant directly</Button>}<PdfButton target={ref} name="USB_access" title="NIYTRI Agent — temporary USB access" label="PDF" />
+        <Button size="sm" variant="outline" className="gap-1" onClick={() => csvDl(all.map(r => ({ ...r, state: usbState(r), mode: r.mode === "allow" ? "Read and copy" : "Read only", requestedBy: String(r.requestedBy || "").replace(/ <.*>$/, ""), decidedBy: String(r.decidedBy || "").replace(/ <.*>$/, ""), createdAt: fmtDateTime(r.createdAt), startsAt: r.startsAt ? fmtDateTime(r.startsAt) : "", endsAt: r.endsAt ? fmtDateTime(r.endsAt) : "", decidedAt: r.decidedAt ? fmtDateTime(r.decidedAt) : "" })),
+          [["Request", "code"], ["Employee", "employee"], ["Code", "employeeCode"], ["Computer", "hostname"], ["Access", "mode"], ["Minutes", "minutes"], ["Reason", "reason"], ["Requested by", "requestedBy"], ["Requested at", "createdAt"], ["Status", "state"], ["Decided by", "decidedBy"], ["Decided at", "decidedAt"], ["Note", "decisionNote"], ["From", "startsAt"], ["To", "endsAt"], ["Ended by", "endedBy"]], "USB_access")}><Download className="w-4 h-4" />CSV</Button></div>} />
+    <div className="flex flex-wrap items-center gap-2"><div className="flex gap-1">{[["Pending", "Waiting for approval"], ["Active", "Approved / active"], ["History", "History"]].map(([k, l]) => <button key={k} onClick={() => { setTab(k); setPage(1); }} className={cn("rounded-full border px-3 py-1 text-xs", tab === k ? "border-primary bg-primary/10 text-primary font-semibold" : "text-muted-foreground")} data-testid={`usb-tab-${k}`}>{l} ({all.filter(r => k === "Pending" ? r.status === "Pending" : k === "Active" ? r.status === "Approved" : !["Pending", "Approved"].includes(r.status)).length})</button>)}</div>
+      <div className="relative ml-auto w-72"><Search className="w-4 h-4 absolute left-2.5 top-2.5 text-muted-foreground" /><Input className="pl-8 h-9" placeholder="Request, employee, computer, reason…" value={q} onChange={e => { setQ(e.target.value); setPage(1); }} /></div></div>
+    <Card><CardContent className="p-0 overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-[11px] uppercase tracking-wider text-muted-foreground border-b"><th className="p-2.5">Request</th><th className="p-2.5">Employee / computer</th><th className="p-2.5">Access & window</th><th className="p-2.5">Reason</th><th className="p-2.5">Status</th><th className="p-2.5 text-right">Actions</th></tr></thead>
+      <tbody>{isLoading && <tr><td colSpan={6} className="p-6 text-center text-muted-foreground">Loading…</td></tr>}
+        {rows.map(r => <tr key={r.id} className="border-b last:border-0 align-top" data-testid={`usb-row-${r.code}`}>
+          <td className="p-2.5 font-medium whitespace-nowrap">{r.code}<div className="text-xs text-muted-foreground font-normal">{fmtDateTime(r.createdAt)}</div>{r.direct && <div className="text-[11px] text-blue-700">Granted directly</div>}</td>
+          <td className="p-2.5 text-xs">{r.employee || "—"}{r.employeeCode ? ` (${r.employeeCode})` : ""}<div className="text-muted-foreground">{r.hostname}{r.department ? ` · ${r.department}` : ""}</div></td>
+          <td className="p-2.5 text-xs">{r.mode === "allow" ? "Read and copy" : "Read only"} · {dur(r.minutes)}<div className="text-muted-foreground">{r.startsAt ? `${fmtDateTime(r.startsAt)} – ${fmtDateTime(r.endsAt)}` : r.wantStart ? `from ${fmtDateTime(r.wantStart)}` : "as soon as approved"}</div></td>
+          <td className="p-2.5 text-xs max-w-[260px]">{r.reason}<div className="text-muted-foreground">by {String(r.requestedBy || "").replace(/ <.*>$/, "")}</div></td>
+          <td className="p-2.5 text-xs"><span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap", US[r.status])}>{usbState(r)}</span>{r.decidedBy && <div className="text-muted-foreground mt-1">{String(r.decidedBy).replace(/ <.*>$/, "")}{r.decisionNote ? ` — ${r.decisionNote}` : ""}</div>}{r.endedBy && <div className="text-muted-foreground">ended: {String(r.endedBy).replace(/ <.*>$/, "")}</div>}</td>
+          <td className="p-2.5"><div className="flex flex-wrap justify-end gap-1">
+            {data.canApprove && r.status === "Pending" && <><Button size="sm" className="gap-1" disabled={r.requestedById === data.me || r.employeeId === data.me} title={r.requestedById === data.me ? "Someone else must approve your own request" : ""} onClick={() => act(r, "approve")} data-testid={`usb-approve-${r.code}`}><CheckCircle2 className="w-3.5 h-3.5" />Approve</Button><Button size="sm" variant="outline" onClick={() => act(r, "reject")} data-testid={`usb-reject-${r.code}`}>Not approve</Button></>}
+            {data.canApprove && r.status === "Approved" && <Button size="sm" variant="outline" className="text-red-600 gap-1" onClick={() => act(r, "revoke")} data-testid={`usb-revoke-${r.code}`}><XCircle className="w-3.5 h-3.5" />Revoke</Button>}
+          </div></td></tr>)}
+        {!isLoading && !rows.length && <tr><td colSpan={6} className="p-6 text-center text-muted-foreground">{tab === "Pending" ? "Nothing waiting for approval." : "Nothing here."}</td></tr>}</tbody></table></CardContent></Card>
+    <Pager page={pg} pages={pages} total={rows0.length} size={PAGE} onPage={setPage} />
+    {grant && <Dialog open onOpenChange={o => !o && !busy && setGrant(false)}><DialogContent className="max-w-2xl"><DialogHeader><DialogTitle>Grant temporary USB access</DialogTitle><DialogDescription>For a computer, up to 3 hours, with a reason. Recorded as granted directly by you.</DialogDescription></DialogHeader>
+      <UsbForm devices={data?.devices || []} onSubmit={doGrant} busy={busy} direct /></DialogContent></Dialog>}
+  </div>;
+}
+
+/* ─── 2.38 My Device: ask for temporary USB access ─── */
+export function MyUsbAccess() {
+  const { toast } = useToast(); const qc = useQueryClient();
+  const { data } = useQuery<any>({ queryKey: ["my-usb-requests"], queryFn: () => apiFetch("/my-usb-requests"), refetchInterval: 60_000 });
+  const [open, setOpen] = useState(false); const [busy, setBusy] = useState(false);
+  if (!data?.devices?.length && !data?.rows?.length) return null;
+  async function send(b: any) { setBusy(true); try { const r = await apiFetch<any>("/my-usb-requests", { method: "POST", headers: { "X-No-Confirm": "1" }, body: JSON.stringify(b) }); toast({ title: `${r.code} sent for approval` }); setOpen(false); qc.invalidateQueries({ queryKey: ["my-usb-requests"] }); } catch (e: any) { toast({ title: "Not sent", description: e.message, variant: "destructive" }); } finally { setBusy(false); } }
+  async function cancel(r: any) { try { await apiFetch(`/my-usb-requests/${r.id}/cancel`, { method: "POST", headers: { "X-No-Confirm": "1" }, body: "{}" }); toast({ title: r.status === "Pending" ? `${r.code} cancelled` : `${r.code} finished — USB back to normal` }); qc.invalidateQueries({ queryKey: ["my-usb-requests"] }); } catch (e: any) { toast({ title: "Not done", description: e.message, variant: "destructive" }); } }
+  const rows: any[] = (data?.rows || []).slice(0, 5);
+  return <Card data-testid="my-usb"><CardContent className="p-4 space-y-2">
+    <div className="flex items-center gap-2"><Usb className="w-4 h-4 text-primary" /><div className="text-sm font-semibold">Temporary USB access</div>
+      {!!data?.devices?.length && <Button size="sm" variant="outline" className="ml-auto" onClick={() => setOpen(true)} data-testid="my-usb-new">Request USB access</Button>}</div>
+    <div className="text-xs text-muted-foreground">USB storage follows company policy. If you need a pen drive for work, ask here for up to 3 hours; IT approves and it switches off by itself.</div>
+    {rows.map(r => <div key={r.id} className="flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs"><b>{r.code}</b><span>{r.hostname} · {r.mode === "allow" ? "read and copy" : "read only"} · {dur(r.minutes)}</span>
+      <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", US[r.status])}>{usbState(r)}</span>{r.startsAt && <span className="text-muted-foreground">{fmtDateTime(r.startsAt)} – {fmtDateTime(r.endsAt)}</span>}{r.decisionNote && <span className="text-muted-foreground">{r.decisionNote}</span>}
+      {(r.status === "Pending" || r.status === "Approved") && <Button size="sm" variant="ghost" className="ml-auto h-7" onClick={() => cancel(r)} data-testid={`my-usb-cancel-${r.code}`}>{r.status === "Pending" ? "Cancel" : "Finish now"}</Button>}</div>)}
+    {open && <Dialog open onOpenChange={o => !o && !busy && setOpen(false)}><DialogContent className="max-w-2xl"><DialogHeader><DialogTitle>Request temporary USB access</DialogTitle><DialogDescription>Up to 3 hours on your own computer. IT approves; you get a notification.</DialogDescription></DialogHeader>
+      <UsbForm devices={data.devices} onSubmit={send} busy={busy} /></DialogContent></Dialog>}
+  </CardContent></Card>;
 }

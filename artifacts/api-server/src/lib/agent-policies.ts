@@ -117,7 +117,13 @@ export async function policyFor(agentId: number, fallbackScreenLockSecs?: number
   const [d] = await devices(agentId); if (!d) return null;
   const { desired, sources } = merge(await livePolicies(), d);
   if (!desired.screenLockMins && fallbackScreenLockSecs) { desired.screenLockMins = Math.round(fallbackScreenLockSecs / 60); sources.screenLockMins = { id: 0, code: "DEVICE-POLICY", name: "Device Policy (NIYTRI SOC) — screen lock rule" }; }
-  const enforce = toEnforce(desired); const hash = hashOf(enforce);
+  // 2.38: approved temporary USB access wins over every policy until its window ends
+  const [u] = rowsOf(await db.execute(sql`SELECT id, code, mode, ends_at FROM agent_usb_requests WHERE agent_id = ${agentId} AND status = 'Approved' AND starts_at <= now() AND ends_at > now() ORDER BY ends_at DESC LIMIT 1`).catch(() => ({ rows: [] })));
+  const usbAfter = desired.usb || null;
+  if (u) { desired.usb = u.mode; sources.usb = { id: 0, code: u.code, name: `Temporary USB access until ${new Date(u.ends_at).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })} IST`, temp: true, until: new Date(u.ends_at).toISOString() }; }
+  const enforce = toEnforce(desired);
+  if (u) { enforce.usbUntil = new Date(u.ends_at).toISOString(); enforce.usbAfter = usbAfter || "allow"; }   // agent 1.5.1 puts USB back by itself at this time, even offline
+  const hash = hashOf(enforce);
   await db.execute(sql`INSERT INTO agent_policy_state (agent_id, desired, desired_hash, sources, sent_at, state) VALUES (${agentId}, ${JSON.stringify(desired)}::jsonb, ${hash}, ${JSON.stringify(sources)}::jsonb, now(), 'Pending')
     ON CONFLICT (agent_id) DO UPDATE SET desired = EXCLUDED.desired, sources = EXCLUDED.sources, sent_at = now(),
       state = CASE WHEN agent_policy_state.applied_hash = EXCLUDED.desired_hash THEN agent_policy_state.state ELSE 'Pending' END, desired_hash = EXCLUDED.desired_hash`);
@@ -139,4 +145,39 @@ export async function reach(content: any) {
 export async function makerChecker() {
   const [r] = rowsOf(await db.execute(sql`SELECT value FROM settings WHERE key = 'agentPolicies.makerChecker'`).catch(() => ({ rows: [] })));
   return r?.value === false || r?.value === "false" ? false : true;
+}
+
+
+/* ── 2.38 compliance report ── */
+const SHORT: Record<string, string> = { screenLockMins: "Screen lock", usb: "USB storage", rdp: "Remote Desktop", guest: "Guest account", autorun: "Autorun", firewall: "Firewall", web: "Websites" };
+const show = (k: string, v: any) => k === "web" ? `${(v?.categories || []).length} categories, ${(v?.block || []).length} sites blocked, ${(v?.allow || []).length} allowed` : k === "screenLockMins" ? `${v} min` : (SETTINGS.find(x => x.key === k) as any)?.options?.find((o: any) => o[0] === v)?.[1] || String(v);
+const verNum = (v: any) => String(v || "0").split(".").map(Number).reduce((a: number, n: number, i: number) => a + (n || 0) * [10000, 100, 1][i], 0);
+export async function reportRows() {
+  const [ds, pols] = await Promise.all([devices(), livePolicies()]);
+  const info = new Map(rowsOf(await db.execute(sql`SELECT g.id, g.agent_version, g.last_seen_at, g.platform, e.id AS emp_id, e.name, e.employee_code, e.department, e.designation,
+      s.state, s.desired, s.sources, s.results, s.applied_at, s.applied_hash, s.desired_hash
+    FROM asset_agents g LEFT JOIN assets a ON a.id = g.asset_id LEFT JOIN users e ON e.id = coalesce(CASE WHEN a.status = 'Allocated' THEN a.owner_id END, g.user_id)
+    LEFT JOIN agent_policy_state s ON s.agent_id = g.id WHERE g.status = 'Active'`)).map(r => [r.id, r]));
+  const roleNames = new Map(rowsOf(await db.execute(sql`SELECT id, name FROM roles`)).map(r => [Number(r.id), r.name]));
+  const parse = (v: any) => typeof v === "string" ? JSON.parse(v) : v;
+  return ds.map(d => {
+    const i: any = info.get(d.id) || {}; const { desired, sources, applies } = merge(pols, d);
+    const sd = parse(i.desired) || {}; const ss = parse(i.sources) || {}; const res = parse(i.results) || {};
+    for (const k of Object.keys(sd)) if (desired[k] === undefined && (ss[k]?.id === 0)) { desired[k] = sd[k]; sources[k] = ss[k]; }   // SOC screen-lock fallback / temporary USB
+    const old = verNum(i.agent_version) < 10500; const applied = i.applied_hash && i.applied_hash === i.desired_hash;
+    const settings = Object.keys(desired).map(k => {
+      let status: string, detail = "";
+      if (old || !i.state) { status = "Not reported"; detail = old ? `agent ${i.agent_version || "?"} — updates itself to 1.5 at its next report` : "device has not reported since the policy was set"; }
+      else if (JSON.stringify(sd[k]) !== JSON.stringify(desired[k]) || !applied) { status = "Pending"; detail = "new setting sent, waiting for the device"; }
+      else if (res[k] === undefined) { status = "Not reported"; detail = "device did not report this setting"; }
+      else if (String(res[k]).toLowerCase() === "ok") status = "Compliant";
+      else { status = "Failed"; detail = String(res[k]); }
+      return { key: k, label: SHORT[k] || k, required: show(k, desired[k]), from: sources[k]?.code || "", fromName: sources[k]?.name || "", status, detail };
+    });
+    const st = !settings.length ? "No policy" : settings.every(x => x.status === "Compliant") ? "Compliant" : settings.some(x => x.status === "Failed") ? "Failed" : settings.some(x => x.status === "Pending") ? "Pending" : settings.some(x => x.status === "Compliant") ? "Partly reported" : "Not reported";
+    return { agentId: d.id, hostname: d.hostname, platform: i.platform, agentVersion: i.agent_version, lastSeenAt: i.last_seen_at, appliedAt: i.applied_at,
+      employeeId: i.emp_id || null, employee: i.name || null, employeeCode: i.employee_code || null, department: i.department || null, designation: i.designation || null,
+      roles: (d.roles || []).map((r: any) => roleNames.get(Number(r))).filter(Boolean).sort(), policies: applies.map(a => ({ code: a.code, name: a.name })),
+      status: st, compliant: settings.filter(x => x.status === "Compliant").length, total: settings.length, missing: settings.filter(x => x.status !== "Compliant").map(x => x.label), settings };
+  }).sort((a, b) => String(a.employee || "~").localeCompare(String(b.employee || "~")) || String(a.hostname).localeCompare(String(b.hostname)));
 }

@@ -28,16 +28,33 @@ function describe(c: any) {
   return out.join("; ") || "no settings";
 }
 
+/** 2.38: what changed between two versions of a policy, in words ("USB storage: Blocked → Read only") */
+const valText = (k: string, v: any) => {
+  if (v === undefined || v === null) return "not managed";
+  if (k === "web") { const cat = (v.categories || []).map((c: string) => WEB_CATEGORIES.find(x => x.key === c)?.label || c); return [cat.length ? `block ${cat.join(", ")}` : "", (v.block || []).length ? `also block ${v.block.join(", ")}` : "", (v.allow || []).length ? `always allow ${v.allow.join(", ")}` : ""].filter(Boolean).join("; ") || "none"; }
+  const d: any = SETTINGS.find(x => x.key === k); return d?.options ? (d.options.find((o: any) => o[0] === v)?.[1] || v) : (k === "screenLockMins" ? `${v} min` : String(v));
+};
+const audText = (a: any) => !a || a.all ? "everyone" : [a.departments?.length && `departments ${a.departments.join(", ")}`, a.roles?.length && `roles #${a.roles.join(", #")}`, a.users?.length && `${a.users.length} employee(s)`, a.agents?.length && `${a.agents.length} device(s)`].filter(Boolean).join("; ") || "nobody chosen";
+export function diffPolicy(a: any, b: any, nameA?: string, nameB?: string): string[] {
+  a = a || {}; b = b || {}; const out: string[] = [];
+  if (nameA !== undefined && nameB !== undefined && nameA !== nameB) out.push(`Name: "${nameA}" → "${nameB}"`);
+  for (const d of SETTINGS) { const x = a.settings?.[d.key], y = b.settings?.[d.key]; if (JSON.stringify(x ?? null) !== JSON.stringify(y ?? null)) out.push(`${d.label}: ${valText(d.key, x)} → ${valText(d.key, y)}`); }
+  if (JSON.stringify(a.audience || { all: true }) !== JSON.stringify(b.audience || { all: true })) out.push(`Applies to: ${audText(a.audience)} → ${audText(b.audience)}`);
+  if ((a.priority ?? 100) !== (b.priority ?? 100)) out.push(`Priority: ${a.priority ?? 100} → ${b.priority ?? 100}`);
+  if ((a.validUntil || null) !== (b.validUntil || null)) out.push(`Valid until: ${a.validUntil || "no end"} → ${b.validUntil || "no end"}`);
+  return out;
+}
+
 router.get("/agent-policies", requireAuth, wrap(async (req, res) => {
   const l = await lv(req); if (!l.read) return fail(res, 403, NO);
   const pols = rowsOf(await db.execute(sql`SELECT id, code, name, description, draft, published, status, version, submitted_by AS "submittedBy", submitted_at AS "submittedAt", approved_by AS "approvedBy", approved_at AS "approvedAt",
-      review_note AS "reviewNote", updated_by AS "updatedBy", updated_at AS "updatedAt" FROM agent_policies ORDER BY status = 'Published' DESC, id`)).map(p => ({ ...p, draft: parse(p.draft), published: parse(p.published) }));
+      review_note AS "reviewNote", updated_by AS "updatedBy", updated_at AS "updatedAt", seed_key AS "seedKey", created_by AS "createdBy", created_at AS "createdAt" FROM agent_policies ORDER BY status = 'Awaiting approval' DESC, greatest(updated_at, approved_at, submitted_at, created_at) DESC NULLS LAST, id DESC`)).map(p => ({ ...p, draft: parse(p.draft), published: parse(p.published) }));
   const st = rowsOf(await db.execute(sql`SELECT s.agent_id, s.state, s.sources FROM agent_policy_state s JOIN asset_agents g ON g.id = s.agent_id AND g.status = 'Active'`));
   const out = [];
   for (const p of pols) {
     const ids = p.published ? await reach(p.published) : [];
     const mine = st.filter(x => ids.includes(x.agent_id));
-    out.push({ ...p, summary: describe(p.published || p.draft), devices: ids.length, applied: mine.filter(x => x.state === "Applied").length, failed: mine.filter(x => x.state === "Failed").length, pending: ids.length - mine.filter(x => x.state === "Applied" || x.state === "Failed").length });
+    out.push({ ...p, summary: describe(p.published || p.draft), deviceIds: ids, pendingChanges: p.published ? diffPolicy(p.published, p.draft) : [], devices: ids.length, applied: mine.filter(x => x.state === "Applied").length, failed: mine.filter(x => x.state === "Failed").length, pending: ids.length - mine.filter(x => x.state === "Applied" || x.state === "Failed").length });
   }
   res.json({ policies: out, settings: SETTINGS, categories: WEB_CATEGORIES.map(c => ({ key: c.key, label: c.label, count: c.domains.length, domains: c.domains })), canEdit: l.write, canApprove: l.admin, makerChecker: await makerChecker(), canSettings: l.superAdmin });
 }));
@@ -64,8 +81,41 @@ router.patch("/agent-policies/:id", requireAuth, wrap(async (req, res) => {
   const by = await getPerformedBy(uid(req)).catch(() => "Admin");
   await db.execute(sql`UPDATE agent_policies SET name = ${name}, description = ${req.body?.description !== undefined ? String(req.body.description).slice(0, 500) : p.description}, draft = ${JSON.stringify(draft)}::jsonb,
     status = CASE WHEN status = 'Published' THEN 'Published' ELSE 'Draft' END, updated_by = ${by}, updated_at = now() WHERE id = ${p.id}`);
-  await audit(p.id, "edit", by, `${p.code} "${name}" edited (not live until approved): ${describe(draft)}`, draft);
+  const ch = diffPolicy(cur, draft, p.name, name);
+  await audit(p.id, "edit", by, `${p.code} "${name}" edited (not live until approved)${ch.length ? ` — ${ch.join("; ")}` : " — no change"}`, { before: cur, after: draft, changes: ch });
   res.json({ ok: true, note: p.status === "Published" ? "Saved as changes — submit for approval; devices keep the published version until then" : undefined });
+}));
+
+/** 2.38 — history of one policy: every create / edit / submit / approve / send back / push / unpublish / clone, with what changed */
+router.get("/agent-policies/:id/history", requireAuth, wrap(async (req, res) => {
+  const l = await lv(req); if (!l.read) return fail(res, 403, NO);
+  const id = Number(req.params.id);
+  const rows = rowsOf(await db.execute(sql`SELECT id, performed_at AS at, action, performed_by AS "by", summary, new_values AS "values" FROM audit_logs WHERE entity_type = 'agent_policy' AND entity_id = ${id} ORDER BY performed_at DESC, id DESC LIMIT 1000`));
+  const versions = rowsOf(await db.execute(sql`SELECT version, content, submitted_by AS "submittedBy", approved_by AS "approvedBy", published_at AS "publishedAt", note FROM agent_policy_versions WHERE policy_id = ${id} ORDER BY version`));
+  const vs = versions.map((v, i) => ({ version: v.version, publishedAt: v.publishedAt, submittedBy: v.submittedBy, approvedBy: v.approvedBy, note: v.note, summary: describe(parse(v.content)), changes: i ? diffPolicy(parse(versions[i - 1].content), parse(v.content)) : ["First version"] })).reverse();
+  res.json({ rows: rows.map(r => { const v = parse(r.values) || {}; return { id: r.id, at: r.at, action: r.action, by: r.by, summary: r.summary, changes: Array.isArray(v.changes) ? v.changes : null }; }), versions: vs });
+}));
+
+/** 2.38 — compliance report: for every computer, who uses it (roles, department), which policies apply, and per setting what is required,
+ *  from which policy, and whether the device has applied it (Compliant / Failed / Pending / Not reported). Summary by role. */
+router.get("/agent-policy-report", requireAuth, wrap(async (req, res) => {
+  const l = await lv(req); if (!l.read) return fail(res, 403, NO);
+  const { reportRows } = await import("../lib/agent-policies");
+  const rows = await reportRows();
+  const byRole = new Map<string, any>();
+  for (const r of rows) for (const role of (r.roles.length ? r.roles : ["(no role)"])) {
+    const g = byRole.get(role) || { role, devices: 0, employees: new Set<number>(), compliant: 0, partial: 0, notReported: 0, noPolicy: 0, missing: {} as Record<string, number>, policies: {} as Record<string, number> };
+    g.devices++; if (r.employeeId) g.employees.add(r.employeeId);
+    if (!r.settings.length) g.noPolicy++; else if (r.status === "Compliant") g.compliant++; else if (r.status === "Not reported") g.notReported++; else g.partial++;
+    for (const s of r.settings) if (s.status !== "Compliant") g.missing[s.label] = (g.missing[s.label] || 0) + 1;
+    for (const p of r.policies) g.policies[`${p.code} ${p.name}`] = (g.policies[`${p.code} ${p.name}`] || 0) + 1;
+    byRole.set(role, g);
+  }
+  const summary = [...byRole.values()].map(g => ({ ...g, employees: g.employees.size, pct: g.devices ? Math.round(g.compliant * 100 / g.devices) : 0,
+    missing: Object.entries(g.missing).sort((a: any, b: any) => b[1] - a[1]).map(([k, n]) => `${k} (${n})`), policies: Object.entries(g.policies).sort((a: any, b: any) => b[1] - a[1]).map(([k, n]) => `${k} (${n})`) }))
+    .sort((a, b) => a.role.localeCompare(b.role));
+  void audit(0, "report_view", await getPerformedBy(uid(req)).catch(() => "Admin"), `Device policy compliance report opened (${rows.length} computers)`);
+  res.json({ rows, summary, at: new Date().toISOString() });
 }));
 
 /** 2.36 (ITH-237) — clone: a new Draft with the same settings and audience (from the published version if there is one) */
@@ -92,6 +142,7 @@ router.post("/agent-policies/:id/:action", requireAuth, (req, _res, next) => ["s
     if (!l.write) return fail(res, 403, NO);
     if (p.status === "Awaiting approval") return fail(res, 400, "Already waiting for approval");
     if (!Object.keys(draft?.settings || {}).length) return fail(res, 400, "Choose at least one setting");
+    try { cleanAudience(draft?.audience); } catch (e: any) { return fail(res, 400, e.message); }   // 2.38: default drafts come without an audience
     await db.execute(sql`UPDATE agent_policies SET status = 'Awaiting approval', submitted_by = ${by}, submitted_by_id = ${uid(req) ?? null}, submitted_at = now(), review_note = ${note || null} WHERE id = ${p.id}`);
     await audit(p.id, "submit", by, `${p.code} "${p.name}" submitted for approval${note ? ` — ${note}` : ""}`);
     if (!(await makerChecker()) && l.admin) return approve();
@@ -130,7 +181,8 @@ router.post("/agent-policies/:id/:action", requireAuth, (req, _res, next) => ["s
     const content = parse(q.draft); const ver = q.version + 1;
     await db.execute(sql`INSERT INTO agent_policy_versions (policy_id, version, content, submitted_by, approved_by, note) VALUES (${q.id}, ${ver}, ${JSON.stringify(content)}::jsonb, ${q.submitted_by}, ${by}, ${note || null})`);
     await db.execute(sql`UPDATE agent_policies SET status = 'Published', published = ${JSON.stringify(content)}::jsonb, version = ${ver}, approved_by = ${by}, approved_at = now() WHERE id = ${q.id}`);
-    await audit(q.id, "publish", by, `${q.code} "${q.name}" v${ver} approved and published (submitted by ${String(q.submitted_by || "").replace(/ <.*>$/, "")}): ${describe(content)}`, content);
+    const ch = diffPolicy(parse(q.published), content);
+    await audit(q.id, "publish", by, `${q.code} "${q.name}" v${ver} approved and published (submitted by ${String(q.submitted_by || "").replace(/ <.*>$/, "")})${q.published ? ` — changes: ${ch.join("; ") || "none"}` : `: ${describe(content)}`}`, { content, changes: ch });
     const n = await pushAll(by);
     return res.json({ ok: true, status: "Published", version: ver, pushed: n });
   }
@@ -169,7 +221,7 @@ router.get("/agent-policy-options", requireAuth, wrap(async (req, res) => {
 /** status of every device: what it should have, where each setting comes from, what it reported */
 router.get("/agent-policy-status", requireAuth, wrap(async (req, res) => {
   const l = await lv(req); if (!l.read) return fail(res, 403, NO);
-  const rows = rowsOf(await db.execute(sql`SELECT g.id, g.hostname, g.agent_version AS "agentVersion", g.last_seen_at AS "lastSeenAt", e.name AS employee, e.employee_code AS "employeeCode",
+  const rows = rowsOf(await db.execute(sql`SELECT g.id, g.hostname, g.agent_version AS "agentVersion", g.last_seen_at AS "lastSeenAt", e.id AS "employeeId", e.name AS employee, e.employee_code AS "employeeCode",
       s.state, s.desired, s.sources, s.results, s.applied_at AS "appliedAt" FROM asset_agents g LEFT JOIN assets a ON a.id = g.asset_id
       LEFT JOIN users e ON e.id = coalesce(CASE WHEN a.status = 'Allocated' THEN a.owner_id END, g.user_id) LEFT JOIN agent_policy_state s ON s.agent_id = g.id
     WHERE g.status = 'Active' ORDER BY s.state = 'Failed' DESC, g.hostname`));
@@ -191,7 +243,7 @@ router.get("/agent-audit", requireAuth, wrap(async (req, res) => {
   const from = day(req.query.from) || new Date(Date.now() + 330 * 60e3 - 29 * 86400e3).toISOString().slice(0, 10), to = day(req.query.to) || new Date(Date.now() + 330 * 60e3).toISOString().slice(0, 10);
   const q = String(req.query.q || "").trim().toLowerCase();
   const rows = rowsOf(await db.execute(sql`SELECT id, performed_at AS at, entity_type AS area, entity_id AS "entityId", action, performed_by AS "by", summary FROM audit_logs
-    WHERE (entity_type IN ('agent_policy', 'device', 'asset_agent', 'asset_agent_code', 'asset_agent_alert', 'agent_tracking', 'device_chat') OR (entity_type = 'setting' AND action LIKE 'agent_%'))
+    WHERE (entity_type IN ('agent_policy', 'usb_request', 'device', 'asset_agent', 'asset_agent_code', 'asset_agent_alert', 'agent_tracking', 'device_chat') OR (entity_type = 'setting' AND action LIKE 'agent_%'))
       AND (performed_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN ${from}::date AND ${to}::date AND (${q} = '' OR lower(concat_ws(' ', action, performed_by, summary)) LIKE ${"%" + q + "%"})
     ORDER BY performed_at DESC LIMIT 5000`));
   res.json({ from, to, rows });

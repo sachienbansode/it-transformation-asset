@@ -11,6 +11,7 @@ import { Link } from "wouter";
 
 /* My Workspace › My Device — the employee's own computer(s): health and what needs attention (opened from the tray icon).
    Usage data is not shown here (ITH-074: Super Admin only, in Device Health). */
+import { MyUsbAccess } from "@/pages/agent";
 export default function MyDevice() {
   const { data: list = [], isLoading } = useQuery({ queryKey: ["my-devices"], queryFn: () => apiFetch<any[]>("/my-devices"), refetchInterval: 60_000 });
   return (
@@ -18,6 +19,7 @@ export default function MyDevice() {
       <PageHero img={`${import.meta.env.BASE_URL}niytri-agent.png`} title="My Device"
         subtitle="Health of your computer as reported by the IT Hub agent. Items clear on their own when your computer reports them fixed; IT already knows about anything critical." />
       <WorkspaceStrip />
+      <MyUsbAccess />
       {isLoading && <div className="text-sm text-muted-foreground">Loading…</div>}
       {!isLoading && !list.length && <Card><CardContent className="p-10 text-center text-sm text-muted-foreground"><Laptop className="w-9 h-9 mx-auto mb-2 opacity-40" />No computer with the IT Hub agent is linked to you yet. IT installs it on company laptops and desktops.</CardContent></Card>}
       {list.map((d: any) => {
