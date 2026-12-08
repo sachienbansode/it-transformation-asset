@@ -12,7 +12,8 @@ const router = Router();
 const rowsOf = (r: any) => (r.rows ?? r) as any[];
 const fail = (res: Response, code: number, error: string) => res.status(code).json({ error });
 const wrap = (fn: (req: Request, res: Response) => Promise<any>) => async (req: Request, res: Response) => { try { await fn(req, res); } catch (e: any) { if (!res.headersSent) fail(res, e?.status || 500, e?.message || String(e)); } };
-const canView = async (req: Request) => { const a = await getAccess(req); return !!a && (a.isAdmin || can(a, "asset_registry", "read")); };
+const canView = async (req: Request) => { const a = await getAccess(req); return !!a && (a.isAdmin || can(a, "soc", "read")); };   // 2.34: data collection is part of NIYTRI SOC
+const canAgent = async (req: Request, w = false) => { const a = await getAccess(req); return !!a && (a.isAdmin || can(a, "agent", w ? "write" : "read")); };   // 2.34: Agent Admin
 const EMP = sql`coalesce(CASE WHEN s.status = 'Allocated' THEN s.owner_id END, g.user_id)`;
 
 router.get("/agent-collection", requireAuth, wrap(async (req, res) => {
@@ -73,12 +74,12 @@ async function readAgentSettings() {
   return out;
 }
 router.get("/agent-settings", requireAuth, wrap(async (req, res) => {
-  if (!await canView(req)) return fail(res, 403, "No access");
+  if (!await canAgent(req)) return fail(res, 403, "Agent settings: Super Admin or Agent Admin only");
   const a = await getAccess(req);
-  return res.json({ values: await readAgentSettings(), fields: NUM.map(([key, label, min, max, def]) => ({ key, label, min, max, def })), canEdit: isSuperAdmin(a) });
+  return res.json({ values: await readAgentSettings(), fields: NUM.map(([key, label, min, max, def]) => ({ key, label, min, max, def })), canEdit: await canAgent(req, true) });
 }));
 router.put("/agent-settings", requireAuth, wrap(async (req, res) => {
-  if (!isSuperAdmin(await getAccess(req))) return fail(res, 403, "Only the Super Admin can change agent settings");
+  if (!await canAgent(req, true)) return fail(res, 403, "Only the Super Admin or Agent Admin can change agent settings");
   const b = req.body || {}; const old = await readAgentSettings(); const nv: any = { ...old };
   for (const [k, label, min, max] of NUM) if (b[k] !== undefined) { const n = Math.round(Number(b[k])); if (!Number.isFinite(n) || n < min || n > max) return fail(res, 400, `${label}: ${min}–${max}`); nv[k] = n; }
   if (b.autoTicket !== undefined) { if (!["all", "critical", "off"].includes(b.autoTicket)) return fail(res, 400, "Auto tickets: all, critical or off"); nv.autoTicket = b.autoTicket; }

@@ -32,6 +32,8 @@ export const MODULES = [
   { key: "itsm_setup", label: "ITSM Setup (teams & categories)", group: "IT Service Management" },
   { key: "compliance", label: "Audit & Compliance", group: "Audit & Compliance" },
   { key: "policies", label: "Policy Register (publish policies, track consent)", group: "Policies & Consent" },
+  { key: "soc", label: "NIYTRI SOC (view = auditor, edit = analyst, admin = SOC settings, device policy, usage reports)", group: "NIYTRI SOC" },
+  { key: "agent", label: "NIYTRI agent administration (agent settings, installation keys, download)", group: "NIYTRI SOC" },
   { key: "kpis", label: "KPI Management", group: "KPI & Reporting" },
   { key: "kpi_dashboard", label: "KPI Dashboard", group: "KPI & Reporting" },
   { key: "reports", label: "PPT Reports", group: "KPI & Reporting" },

@@ -68,7 +68,8 @@ const RULES: [RegExp, string | null][] = [
   [/^\/asset-(licenses|license-assignments|license-compliance)(\/|$)/, "asset_licenses"],
   [/^\/asset-vendors(\/|$)/, "asset_vendors"],
   [/^\/asset-agents\/(chats(\/|$)|\d+\/(chats|live|refresh)$)/, null],   // ITH-070: live/refresh also for the device owner   // IT chats: Asset Registry or ITSM staff — checked in the route
-  [/^\/asset-(agents|agent-codes)(\/|$)/, "asset_registry"],
+  [/^\/asset-agents\/data(\/|$)/, null],   // 2.34: NIYTRI SOC — checked in the route
+  [/^\/asset-(agents|agent-codes)(\/|$)/, "asset_registry|agent"],   // 2.34: Asset Registry or Agent Admin
   [/^\/asset-audits(\/|$)/, "asset_audits"],
   [/^\/assets\/(\d+\/(issue|return)|bulk-issue)$/, "asset_allocations"],
   [/^\/asset-(handovers|allocations|holders|people)(\/|$)/, "asset_allocations"],
@@ -94,9 +95,9 @@ export async function assetRbac(req: Request, res: Response, next: NextFunction)
   if (!a) { res.status(401).json({ error: "Unauthorized" }); return; }
   if (!module || a.isAdmin) return next();
   const write = !["GET", "HEAD", "OPTIONS"].includes(req.method);
-  if (can(a, module, write ? "write" : "read")) return next();
+  if (module.split("|").some(m => can(a, m, write ? "write" : "read"))) return next();
   if (!write && SHARED_READ.some(re => re.test(req.path)) && ASSET_MODULES.some(m => can(a, m, "read"))) return next();
   if (!write && ITSM_SHARED_READ.some(re => re.test(req.path)) && ITSM_MODULES.some(m => can(a, m, "read"))) return next();
-  const label = MODULES.find(m => m.key === module)?.label || module;
+  const label = module.split("|").map(k => MODULES.find(m => m.key === k)?.label || k).join(" or ");
   res.status(403).json({ error: write ? `You have view-only access to ${label}. Ask your administrator for edit access.` : `You do not have access to ${label}.`, module, required: write ? "write" : "read" });
 }

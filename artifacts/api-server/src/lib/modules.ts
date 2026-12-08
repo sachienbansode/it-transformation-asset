@@ -11,12 +11,14 @@ export const MODULES = [
   { key: "itsm", label: "ITSM", what: "Incidents, service requests, problems, changes, knowledge base, SLAs, approvals, workflows, ITSM setup" },
   { key: "chats", label: "Chats & remote support", what: "IT support chats, direct chats, screen sessions" },
   { key: "audit", label: "Audit & Compliance", what: "Audits, evidence library, auditor portal" },
+  { key: "soc", label: "NIYTRI SOC", what: "Security operations: RED / AMBER alerts, investigations, device policy, data collection, device data and reports, SOC audit trail" },
   { key: "policies", label: "Policies & Consent", what: "Policy register, My Policies, acceptance tracking and the access lock for overdue mandatory policies" },
 ] as const;
 export type ModuleKey = typeof MODULES[number]["key"];
 
 /** API path (after /api) → module */
 const PATHS: [RegExp, ModuleKey][] = [
+  [/^\/(soc(\/|$)|device-policy|agent-collection|asset-agents\/data)/, "soc"],   // 2.33: SOC owns these screens
   [/^\/(dashboard|checklist|roadmap|retirements|applications|aibom|sbom|reports)(\/|$)/, "drishti"],
   [/^\/kpi/, "performance"],
   [/^\/(assets?(-|\/|$)|maintenance-records|my-assets|my-devices|device-policy|software|agent-collection|agent-settings)/, "assets"],

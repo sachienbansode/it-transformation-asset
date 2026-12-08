@@ -38,6 +38,8 @@ export function AssetsAgentAdmin() {
   );
 }
 
+/** 2.34: agent settings on their own page for Agent Admins (IT Assets › Device Health › Agent settings) */
+export function AgentSettingsPage() { return <div className="space-y-4 max-w-5xl"><div><h1 className="text-2xl font-bold tracking-tight">Agent settings</h1><p className="text-sm text-muted-foreground">How the NIYTRI agent reports and when it raises health items. Super Admin or Agent Admin.</p></div><AgentSettingsCard /></div>; }
 function AgentSettingsCard() {
   const { toast } = useToast();
   const { data, refetch } = useQuery<any>({ queryKey: ["agent-settings"], queryFn: () => apiFetch("/agent-settings") });

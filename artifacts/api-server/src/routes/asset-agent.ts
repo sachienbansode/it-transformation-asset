@@ -339,6 +339,7 @@ publicAgentRouter.post("/agent/v1/checkin", wrap(async (req, res) => {
   const state = await ds.recomputeState(ag.id);   // ignored items do not count
   void ds.autoTickets(ag.id).catch(e => console.error("auto tickets", e));
   void import("./device-live").then(m => m.suggestClosures(ag.id, h, now)).catch(e => console.error("close suggestions", e));
+  void import("../lib/soc").then(m => m.kickSocScan()).catch(() => {});   // 2.33 NIYTRI SOC
   const swDue = !ag.software_at || Date.now() - new Date(ag.software_at).getTime() > 23 * 3600_000;
   const latest = agentRelease();
   // ITH-091: rotate the device token every 30 days (signed agents only); the old token works until the new one is used
@@ -407,6 +408,7 @@ publicAgentRouter.post("/agent/v1/uninstall", wrap(async (req, res) => {
   const admins = rowsOf(await db.execute(sql`SELECT id FROM users WHERE is_active AND role = 'admin'`));
   for (const u of admins) await db.execute(sql`INSERT INTO notifications (user_id, title, message, type, link) VALUES (${u.id}, ${`Device agent removed: ${label}`}, ${msg}, 'error', '/asset-agents')`);
   void logAudit({ entityType: "asset_agent", entityId: ag.id, action: "uninstall", performedBy: by, summary: `${msg} (IP ${req.ip})` }).catch(() => {});
+  void import("../lib/soc").then(m => m.kickSocScan()).catch(() => {});
   if (ag.enrolled_by_code) await keyEv(ag.enrolled_by_code, "uninstalled", by, req, msg);
   void import("./device-support").then(m => m.autoTickets(ag.id)).catch(() => {});
   res.json({ ok: true });
@@ -481,7 +483,7 @@ async function agentNotice(userId: number | null) {
 }
 
 /* ═══ SIGNED-IN: fleet, health, enrolment codes ═══════════════════════════ */
-async function canManage(req: Request) { const a = await getAccess(req); return !!a && (a.isAdmin || can(a, "asset_registry", "write")); }
+async function canManage(req: Request) { const a = await getAccess(req); return !!a && (a.isAdmin || can(a, "asset_registry", "write") || can(a, "agent", "write")); }   // 2.34: Agent Admin
 
 /* ITH-104 — agent coverage: which assets should run the agent (desktops, laptops, servers), how many do, how many are pending.
    ?list=installed|pending|stale|na|unlinked&type=… returns the matching rows for the drill-down. */

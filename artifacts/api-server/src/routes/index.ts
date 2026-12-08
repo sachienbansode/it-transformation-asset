@@ -3,6 +3,8 @@ import { Router, type IRouter, type Request, type Response, type NextFunction } 
 import healthRouter from "./health";
 import assetAgentRouter, { publicAgentRouter } from "./asset-agent";
 import policiesRouter, { policyGate } from "./policies";
+import socRouter from "./soc";
+import { startSocScan } from "../lib/soc";
 import deviceSupportRouter from "./device-support";
 import deviceDataRouter from "./device-data";
 import chatsRouter from "./chats";
@@ -141,6 +143,8 @@ router.use(presenceRouter);
 router.use(aboutRouter);
 router.use(deviceComplianceRouter);
 router.use(policiesRouter);
+router.use(socRouter);   // 2.33 NIYTRI SOC
+startSocScan();
 router.use(checklistRouter);
 router.use(roadmapRouter);
 router.use(applicationsRouter);

@@ -131,6 +131,8 @@ export function moduleOfPerm(m: string): string | null {
   if (/^itsm_/.test(m)) return "itsm";
   if (m === "compliance") return "audit";
   if (m === "policies") return "policies";
+  if (m === "soc") return "soc";
+  if (m === "agent") return "assets";
   return null;
 }
 /** 2.20: app page → module */
@@ -138,7 +140,8 @@ export function moduleOfHref(h: string): string | null {
   const p = h.split("?")[0];
   if (p === "/" || /^\/(checklist|roadmap|retirements|applications|aibom|sbom|reports)/.test(p)) return "drishti";
   if (/^\/kpi/.test(p)) return "performance";
-  if (/^\/(assets?(-|\/|$)|maintenance-records|my-assets|my-device|device-policy|software-compliance)/.test(p)) return "assets";
+  if (/^\/(soc(\/|$)|device-policy|asset-agents\/(collection|data))/.test(p)) return "soc";   // 2.33 NIYTRI SOC
+  if (/^\/(assets?(-|\/|$)|maintenance-records|my-assets|my-device|software-compliance)/.test(p)) return "assets";
   if (/^\/itsm/.test(p)) return "itsm";
   if (/^\/chats/.test(p)) return "chats";
   if (/^\/compliance/.test(p)) return "audit";

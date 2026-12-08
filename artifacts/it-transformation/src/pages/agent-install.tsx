@@ -32,7 +32,7 @@ const Steps = ({ items }: { items: React.ReactNode[] }) => <ol className="space-
 
 export default function AgentInstall() {
   const [enrol, setEnrol] = useState(false);
-  const { canAccess } = useAuth(); const canEdit = canAccess("asset_registry", "write");
+  const { canAccess } = useAuth(); const canEdit = canAccess("asset_registry", "write") || canAccess("agent", "write");   // 2.34: Agent Admin
   const { data: rel } = useQuery({ queryKey: ["agent-release"], queryFn: () => apiFetch<any>("/asset-agents/release") });
   const url = window.location.origin;
   return (

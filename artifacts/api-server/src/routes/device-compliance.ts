@@ -19,20 +19,22 @@ const wrap = (fn: (req: Request, res: Response) => Promise<any>) => async (req: 
 };
 const uid = (req: Request) => Number((req.session as any)?.userId) || undefined;
 const qs = (v: unknown) => String(Array.isArray(v) ? v[0] : v ?? "");
-const canView = async (req: Request) => { const a = await getAccess(req); return !!a && (a.isAdmin || can(a, "asset_registry", "read")); };
-const canPolicy = async (req: Request) => { const a = await getAccess(req); return !!a && (a.isAdmin || a.perms?.asset_registry === "admin"); };
+const canView = async (req: Request) => { const a = await getAccess(req); return !!a && (a.isAdmin || can(a, "asset_registry", "read") || can(a, "soc", "read")); };   // software screens (IT Assets) and SOC
+/** 2.34 (ITH-232): device policy is part of NIYTRI SOC — Super Admin or the SOC roles only */
+const canSeePolicy = async (req: Request) => { const a = await getAccess(req); return !!a && (a.isAdmin || can(a, "soc", "read")); };
+const canPolicy = async (req: Request) => { const a = await getAccess(req); return !!a && (a.isAdmin || a.perms?.soc === "admin"); };   // 2.34: Super Admin or SOC Admin
 const canSoftware = async (req: Request) => { const a = await getAccess(req); return !!a && (a.isAdmin || a.perms?.asset_registry === "admin" || can(a, "asset_licenses", "write")); };
 const recheck = async () => { const { recheckDevices } = await import("./asset-agent"); return recheckDevices(); };
 
 /* ── device policy ── */
 router.get("/device-policy", requireAuth, wrap(async (req, res) => {
-  if (!await canView(req)) return fail(res, 403, "No access to the device policy");
+  if (!await canSeePolicy(req)) return fail(res, 403, "Device policy is part of NIYTRI SOC — Super Admin or a SOC role only");
   const p = await activePolicy(); if (!p) return fail(res, 404, "No device policy");
   const counts = rowsOf(await db.execute(sql`SELECT coalesce(compliance_state, 'unknown') AS state, count(*)::int AS n FROM asset_agents WHERE status = 'Active' GROUP BY 1`));
   res.json({ ...p, rules: p.rules.map(({ check, ...r }) => r), canEdit: await canPolicy(req), counts: Object.fromEntries(counts.map(c => [c.state, c.n])) });
 }));
 router.put("/device-policy", requireAuth, wrap(async (req, res) => {
-  if (!await canPolicy(req)) return fail(res, 403, "Only Super Admin or IT Asset Admin can change the device policy");
+  if (!await canPolicy(req)) return fail(res, 403, "Only the Super Admin or SOC Admin can change the device policy");
   const p = await activePolicy(); if (!p) return fail(res, 404, "No device policy");
   const body = req.body || {}; const next: Record<string, any> = {}; const changes: string[] = [];
   for (const r of POLICY_RULES) {
@@ -66,7 +68,7 @@ router.post("/device-policy/recheck", requireAuth, wrap(async (req, res) => {
 }));
 /** Devices and their compliance: ?state=compliant|non_compliant|unknown&q&page */
 router.get("/device-policy/compliance", requireAuth, wrap(async (req, res) => {
-  if (!await canView(req)) return fail(res, 403, "No access");
+  if (!await canSeePolicy(req)) return fail(res, 403, "No access");
   const st = qs(req.query.state); const q = qs(req.query.q).trim().toLowerCase(); const page = Math.max(1, Number(qs(req.query.page)) || 1); const size = 10;
   const where = sql`g.status = 'Active' AND (${st} = '' OR coalesce(g.compliance_state, 'unknown') = ${st})
     AND (${q} = '' OR lower(concat_ws(' ', g.hostname, s.asset_tag, e.name, e.employee_code, g.compliance::text)) LIKE ${"%" + q + "%"})`;
@@ -80,7 +82,7 @@ router.get("/device-policy/compliance", requireAuth, wrap(async (req, res) => {
 
 /** ITH-107 — compliance report for every device and user: one row per device, one column per policy rule. ?format=csv|xlsx */
 router.get("/device-policy/report", requireAuth, wrap(async (req, res) => {
-  if (!await canView(req)) return fail(res, 403, "No access to the compliance report");
+  if (!await canSeePolicy(req)) return fail(res, 403, "No access to the compliance report");
   const p = await activePolicy(); if (!p) return fail(res, 404, "No device policy");
   const rules = p.rules.filter((r: any) => r.on);
   const rows = rowsOf(await db.execute(sql`SELECT g.hostname, g.platform, g.serial_number, g.agent_version, g.last_seen_at, g.last_user, coalesce(g.compliance_state, 'unknown') AS state, g.compliance,

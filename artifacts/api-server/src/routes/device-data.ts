@@ -16,8 +16,8 @@ const wrap = (fn: (req: Request, res: Response) => Promise<any>) => async (req: 
   try { await fn(req, res); } catch (e: any) { if (!res.headersSent) fail(res, e?.status || 500, e?.message || String(e)); }
 };
 /** ITH-074: how people use their computers (usage, applications) is for Super Admin only. */
-async function isSuper(req: Request) { const a = await getAccess(req); return !!a?.isAdmin; }
-async function isIT(req: Request) { const a = await getAccess(req); return !!a && (a.isAdmin || can(a, "asset_registry", "read")); }
+async function isSuper(req: Request) { const a = await getAccess(req); return !!a && (a.isAdmin || a.perms?.soc === "admin"); }   // 2.34: usage reports — Super Admin or SOC Admin
+async function isIT(req: Request) { const a = await getAccess(req); return !!a && (a.isAdmin || can(a, "soc", "read")); }   // 2.34: Device data is part of NIYTRI SOC
 const day = (v: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) ? String(v) : null;
 const like = (q: unknown) => { const t = String(q || "").trim().toLowerCase(); return t ? `%${t}%` : null; };
 /** Employee of a device: register holder when issued, else the employee of the installer key. */
@@ -34,7 +34,7 @@ const range = (req: Request) => {
 /** Daily usage: one row per computer, Windows user and day. */
 router.get("/asset-agents/data/usage", requireAuth, wrap(async (req, res) => {
   { const col = await (await import("../lib/agent-collection")).collection(); if (!col.usage) return res.json({ from: null, to: null, rows: [], hidden: "Active / idle time is switched off in Data collection" }); }   // 2.21: switched off → not shown
-  if (!await isSuper(req)) return fail(res, 403, "Usage data is available to Super Admin only");
+  if (!await isSuper(req)) return fail(res, 403, "Usage data is available to the Super Admin and SOC Admin only");
   const { from, to } = range(req); const q = like(req.query.q);
   const rows = rowsOf(await db.execute(sql`SELECT g.id AS "agentId", g.hostname, s.asset_tag AS "assetTag", e.id AS "employeeId", e.employee_code AS "employeeCode", e.name AS "employee", e.department,
       to_char(u.day, 'YYYY-MM-DD') AS day, u.user_name AS "windowsUser", u.first_seen AS "firstSeen", u.last_seen AS "lastSeen", u.active_mins AS active, u.idle_mins AS idle,
@@ -51,7 +51,7 @@ router.get("/asset-agents/data/usage", requireAuth, wrap(async (req, res) => {
  *  active and idle time, sign-ins and failed sign-ins, per employee, Windows user, computer and day (IST). Super Admin only.
  *  Sign-in data is always collected; active / idle time is left blank when switched off or for excluded employees. */
 router.get("/asset-agents/data/daily-report", requireAuth, wrap(async (req, res) => {
-  if (!await isSuper(req)) return fail(res, 403, "This report is available to Super Admin only");
+  if (!await isSuper(req)) return fail(res, 403, "This report is available to the Super Admin and SOC Admin only");
   const { from, to } = range(req); const q = like(req.query.q); const agentId = Number(req.query.agentId) || null;
   if (Date.parse(to) - Date.parse(from) > 366 * 86400e3) return fail(res, 400, "Choose up to one year at a time");
   const col = await (await import("../lib/agent-collection")).collection(); const exc = await (await import("../lib/agent-collection")).excludedUserIds();
@@ -89,7 +89,7 @@ router.get("/asset-agents/data/daily-report", requireAuth, wrap(async (req, res)
 /** 2.32 (ITH-228): one person-day in detail — sign-in / sign-out / lock / failed events (timeline), first / last, active / idle,
  *  applications for that day. Super Admin only; optional usage data follows Data collection and the exclusion list. */
 router.get("/asset-agents/data/day-detail", requireAuth, wrap(async (req, res) => {
-  if (!await isSuper(req)) return fail(res, 403, "Usage data is available to Super Admin only");
+  if (!await isSuper(req)) return fail(res, 403, "Usage data is available to the Super Admin and SOC Admin only");
   const agentId = Number(req.query.agentId); const d = day(req.query.day); const user = String(req.query.user || "").slice(0, 200);
   if (!agentId || !d) return fail(res, 400, "Choose the computer and the day");
   const col = await (await import("../lib/agent-collection")).collection(); const exc = await (await import("../lib/agent-collection")).excludedUserIds();
@@ -119,7 +119,7 @@ router.get("/asset-agents/data/day-detail", requireAuth, wrap(async (req, res) =
 /** Applications: active minutes per application, with how many people / computers used it. Optional employee / device filter. */
 router.get("/asset-agents/data/apps", requireAuth, wrap(async (req, res) => {
   { const col = await (await import("../lib/agent-collection")).collection(); if (!col.usage || !col.apps) return res.json({ from: null, to: null, totalActive: 0, rows: [], hidden: "Applications used is switched off in Data collection" }); }   // 2.21: switched off → not shown
-  if (!await isSuper(req)) return fail(res, 403, "Usage data is available to Super Admin only");
+  if (!await isSuper(req)) return fail(res, 403, "Usage data is available to the Super Admin and SOC Admin only");
   const { from, to } = range(req); const q = like(req.query.q); const app = like(req.query.app);
   const rows = rowsOf(await db.execute(sql`SELECT x.k AS app, sum(x.v::int)::int AS mins, count(DISTINCT u.user_name)::int AS users, count(DISTINCT u.agent_id)::int AS devices, count(DISTINCT u.day)::int AS days,
       string_agg(DISTINCT coalesce(e.name, u.user_name), ', ') AS people

@@ -1,5 +1,5 @@
 import { ForcePasswordChange } from "@/components/account-security";
-import { Info, PackageSearch, Workflow, PlugZap } from "lucide-react";
+import { Info, PackageSearch, Workflow, PlugZap, ShieldAlert, Siren, Settings2 as SocCog, ScrollText as SocLog, Database as SocDb, Activity as SocAct } from "lucide-react";
 import { usePresenceHeartbeat, useMyPresence, PresenceDot, PRESENCE_LABEL, setMyPresence } from "@/lib/presence";
 import React, { useState, useEffect, useCallback } from "react";
 import { Link, useLocation } from "wouter";
@@ -67,7 +67,7 @@ const ASSET_ITEMS = [
   { href: "/asset-depreciation", label: "Depreciation", icon: TrendingDown, module: "asset_depreciation" },
   { href: "/asset-allocations", label: "Handovers", icon: Users, module: "asset_allocations" },
   { href: "/asset-employees", label: "Employee Assets", icon: UserCheck, module: "asset_allocations" },
-  { href: "/asset-agents", label: "Device Health", icon: Activity, module: "asset_registry" },
+  { href: "/asset-agents", label: "Device Health", icon: Activity, module: "asset_registry|agent" },
   { href: "/software-compliance", label: "Software & Licences", icon: PackageSearch, module: "asset_registry" },
   { href: "/maintenance-records", label: "Maintenance", icon: Wrench, module: "maintenance_records" },
   { href: "/asset-audits", label: "Physical Audit", icon: ScanLine, module: "asset_audits" },
@@ -81,7 +81,8 @@ const MENU_WORDS: Record<string, string> = {
   "/assets": "asset overview", "/asset-registry": "asset list inventory laptop desktop serial", "/asset-vendors": "supplier vendor", "/asset-licenses": "licence license subscription",
   "/asset-contracts": "amc warranty contract renewal", "/asset-depreciation": "depreciation book value", "/asset-allocations": "handover allocate issue return",
   "/asset-employees": "employee assets who has", "/asset-agents": "device health agent online offline monitoring", "/asset-agents/collection": "data collection privacy usage applications apps software ip network exclusion exclude sign in login logout failed lock tracking", "/asset-agents/install": "agent download install uninstall installer niytri intune sccm setup deploy remove",
-  "/device-policy": "device policy rules bitlocker antivirus usb", "/software-compliance": "software installed licence compliance", "/maintenance-records": "repair maintenance service",
+  "/device-policy": "device policy rules bitlocker antivirus usb soc security", "/soc": "soc security operations overview red alert threat", "/soc/alerts": "red amber alert security incident failed sign in breach soc",
+  "/soc/settings": "soc settings rules alert email group escalation", "/soc/audit": "soc audit trail log who viewed downloaded", "/asset-agents/data": "device data usage report sign in login logout daily report applications", "/software-compliance": "software installed licence compliance", "/maintenance-records": "repair maintenance service",
   "/asset-audits": "physical audit verification", "/itsm": "itsm dashboard tickets overview", "/itsm-incidents": "incident ticket issue outage broken inc major",
   "/itsm-problems": "problem root cause rca known error prb", "/itsm-changes": "change request cr chg cab deployment release bug fix enhancement",
   "/itsm-kb": "knowledge article how to known error kb", "/itsm-sla": "sla response resolution time", "/itsm-requests": "service request sr access new joiner onboarding",
@@ -100,13 +101,14 @@ const DEEP_LINKS: { href: string; label: string; section: string; module?: strin
   { href: "/itsm-setup?tab=emails", label: "ITSM email alerts", section: "ITSM", module: "itsm_setup", words: "email alert notification template" },
   { href: "/itsm-setup?tab=priority", label: "Priority matrix (impact × urgency)", section: "ITSM", module: "itsm_setup", words: "priority impact urgency" },
   { href: "/itsm-setup?tab=lists", label: "ITSM lists (environments, applications)", section: "ITSM", module: "itsm_setup", words: "environment application list dev uat prod" },
+  { href: "/asset-agents/settings", label: "Agent settings (report interval, alert limits)", section: "IT Assets", module: "agent", words: "agent settings check in interval retention alert limits" },
   { href: "/asset-agents/keys", label: "Agent installation keys", section: "IT Assets", module: "asset_registry", words: "key installation agent bulk personal" },
   { href: "/asset-agents/chats", label: "Device chats", section: "IT Assets", module: "asset_registry", words: "chat remote support device" },
-  { href: "/asset-agents/data", label: "Device data", section: "IT Assets", module: "asset_registry", words: "device data usage report" },
+  { href: "/asset-agents/data", label: "Device data", section: "NIYTRI SOC", module: "soc", words: "device data usage report" },
   { href: "/admin?tab=settings&section=files", label: "File storage (Azure Blob / S3)", section: "Admin › Settings", admin: true, words: "blob azure s3 aws storage bucket container recordings files sas upload folders file types size" },
   { href: "/admin?tab=settings&section=assets&sub=agent", label: "Agent settings (report interval, alert limits)", section: "Admin › IT Assets & Agent", admin: true, words: "agent settings check-in interval threshold disk battery patch reboot offline idle retention auto ticket signed" },
-  { href: "/admin?tab=settings&section=assets&sub=collection", label: "Data collection (what the agent collects)", section: "Admin › IT Assets & Agent", admin: true, words: "data collection privacy usage applications apps software ip network exclusion exclude sign in login logout failed lock tracking" },
-  { href: "/admin?tab=settings&section=assets&sub=policy", label: "Device policy", section: "Admin › IT Assets & Agent", admin: true, words: "device policy rules bitlocker antivirus usb compliance" },
+  { href: "/asset-agents/collection", label: "Data collection (what the agent collects)", section: "NIYTRI SOC", module: "soc", words: "data collection privacy usage applications apps software ip network exclusion exclude sign in login logout failed lock tracking" },
+  { href: "/device-policy", label: "Device policy", section: "NIYTRI SOC", module: "soc", words: "device policy rules bitlocker antivirus usb compliance" },
   { href: "/admin?tab=settings&section=assets&sub=download", label: "Agent download & installation keys", section: "Admin › IT Assets & Agent", admin: true, words: "agent download install uninstall installer niytri intune sccm keys" },
   { href: "/admin?tab=settings&section=modules", label: "Modules (switch on / off)", section: "Admin › Settings", admin: true, words: "module enable disable switch off on turn hide" },
   { href: "/admin?tab=settings&section=general", label: "General & branding", section: "Admin › Settings", admin: true, words: "company name logo branding app name tagline confirm confirmation" },
@@ -132,6 +134,16 @@ const ITSM_ITEMS = [
   { href: "/itsm-setup", label: "ITSM Setup", icon: Wrench, module: "itsm_setup" },
 ];
 
+/* 2.33 (ITH-229) — NIYTRI SOC */
+const SOC_ITEMS = [
+  { href: "/soc", label: "SOC Overview", icon: ShieldAlert, module: "soc" },
+  { href: "/soc/alerts", label: "RED Alerts", icon: Siren, module: "soc" },
+  { href: "/device-policy", label: "Device Policy", icon: Shield, module: "soc" },
+  { href: "/asset-agents/data", label: "Device Data & Reports", icon: SocAct, module: "soc" },
+  { href: "/asset-agents/collection", label: "Data Collection", icon: SocDb, module: "soc" },
+  { href: "/soc/audit", label: "SOC Audit Trail", icon: SocLog, module: "soc" },
+  { href: "/soc/settings", label: "SOC Settings", icon: SocCog, module: "soc" },
+];
 const COMPLIANCE_ITEMS = [
   { href: "/compliance", label: "Audits", icon: ClipboardCheck, module: "compliance" },
   { href: "/compliance-library", label: "Evidence Library", icon: FolderOpen, module: "compliance" },
@@ -284,10 +296,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
     canAccess(item.module) && (!item.adminOnly || isAdmin)
   );
   const visibleKpiItems = KPI_ITEMS.filter(item => canAccess(item.module));
-  const visibleAssetItems = ASSET_ITEMS.filter(item => canAccess(item.module));
+  const visibleAssetItems = ASSET_ITEMS.filter(item => item.module.split("|").some(m => canAccess(m)));
   const { data: myApprovals } = useQuery({ queryKey: ["my-approvals-count"], queryFn: () => apiFetch<{ count: number }>("/my-approvals/count"), refetchInterval: 120_000, enabled: !!user });
   const anyItsm = ITSM_ITEMS.some(i => i.module.startsWith("itsm_") && i.module !== "itsm_my_approvals" && canAccess(i.module));
   const visibleComplianceItems = COMPLIANCE_ITEMS.filter(item => canAccess(item.module));
+  const visibleSocItems = SOC_ITEMS.filter(item => canAccess(item.module));
   const visibleItsmItems = ITSM_ITEMS.filter(item => item.module === "itsm_my_approvals" ? (anyItsm || (myApprovals?.count || 0) > 0) : canAccess(item.module));
 
   // ITH-122 — one list of menu sections (used for the sidebar and the menu search)
@@ -301,6 +314,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
     { key: "kpi", label: "Performance", items: mk(visibleKpiItems) },
     { key: "assets", label: "IT Assets", items: mk(visibleAssetItems) },
     { key: "itsm", label: "ITSM", items: mk(visibleItsmItems, i => ({ badge: i.module === "itsm_my_approvals" ? myApprovals?.count : undefined })) },
+    { key: "soc", label: "NIYTRI SOC", items: mk(visibleSocItems) },
     { key: "compliance", label: "Audit & Compliance", items: mk(visibleComplianceItems) },
     ...(isAdmin || isHR ? [{ key: "admin", label: "Admin", items: mk(isAdmin ? ADMIN_ITEMS.filter(i => i.tab !== "platform" || platformOn) : ADMIN_ITEMS.filter(i => i.tab === "users")) }] : []),
   ].map(x => ({ ...x, items: x.items.filter(i => { const g = moduleOfHref(i.href); return !g || moduleOn(g); }) })).filter(x => x.items.length > 0);   // 2.20: switched-off modules are not in the menu
@@ -324,7 +338,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   // Longest matching href wins (so "/itsm-incidents" is not shown as "/itsm" ITSM Dashboard)
   const best = (items: { href: string; label: string }[]) => items.filter(i => i.href === "/" ? location === "/" : (location === i.href || location.startsWith(i.href + "/") || location.startsWith(i.href + "?"))).sort((a, b) => b.href.length - a.href.length)[0]?.label;
   const currentPage =
-    best(ITSM_ITEMS) ?? best(COMPLIANCE_ITEMS) ?? best(ASSET_ITEMS) ?? best(KPI_ITEMS) ??
+    best(ITSM_ITEMS) ?? best(SOC_ITEMS) ?? best(COMPLIANCE_ITEMS) ?? best(ASSET_ITEMS) ?? best(KPI_ITEMS) ??
     DRISHTI_ITEMS.find(i => i.href === "/" ? location === "/" : location.startsWith(i.href))?.label
     ?? KPI_ITEMS.find(i => location.startsWith(i.href))?.label
     ?? ASSET_ITEMS.find(i => location.startsWith(i.href))?.label

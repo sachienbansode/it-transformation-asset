@@ -40,7 +40,7 @@ async function download(file: string) {
 
 export default function AssetAgents() {
   const qc = useQueryClient(); const { toast } = useToast(); const [, navigate] = useLocation();
-  const { canAccess, user } = useAuth(); const brand = useBrand(); const canEdit = canAccess("asset_registry", "write");
+  const { canAccess, user } = useAuth(); const brand = useBrand(); const canEdit = canAccess("asset_registry", "write") || canAccess("agent", "write");   // 2.34: Agent Admin
   const { data, isLoading } = useQuery({ queryKey: ["asset-agents"], queryFn: () => apiFetch<any>("/asset-agents"), refetchInterval: 60_000 });
   const agents: any[] = data?.agents || []; const sum = data?.summary || {};
   const [tab, setTab] = useState<typeof TABS[number]>("All"); const [q, setQ] = useState(""); const [kind, setKind] = useState(""); const [page, setPage] = useState(1);
@@ -125,7 +125,8 @@ export default function AssetAgents() {
           <PdfButton target={listPdfRef} name="Device_Health_report" title="Device Health report" label="Health report (PDF)" />
           <Button variant="outline" size="sm" className="gap-1.5" onClick={() => downloadReport().catch(e => toast({ title: "Download failed", description: e.message, variant: "destructive" }))}><Download className="w-4 h-4" />Device report (Excel)</Button>
           <Button variant="outline" size="sm" className="gap-1.5" onClick={exportCsv}><Download className="w-4 h-4" />Export CSV</Button>
-          <Button variant="outline" size="sm" className="gap-1.5" onClick={() => navigate("/asset-agents/data")}><Search className="w-4 h-4" />Device data</Button>
+          {canAccess("soc") && <Button variant="outline" size="sm" className="gap-1.5" onClick={() => navigate("/asset-agents/data")}><Search className="w-4 h-4" />Device data</Button>}
+          {canAccess("agent") && <Button variant="outline" size="sm" className="gap-1.5" onClick={() => navigate("/asset-agents/settings")} data-testid="agent-settings-btn"><KeyRound className="w-4 h-4" />Agent settings</Button>}
           {canEdit && <Button variant="outline" size="sm" className="gap-1.5" onClick={() => navigate("/chats?box=support")}><MessageSquare className="w-4 h-4" />Chats</Button>}
           {canEdit && <Button variant="outline" size="sm" className="gap-1.5" onClick={() => navigate("/asset-agents/keys")}><KeyRound className="w-4 h-4" />Installation keys</Button>}
           {canEdit && <Button className="gap-2" onClick={() => setEnrol(true)}><KeyRound className="w-4 h-4" />Install agent / keys</Button>}

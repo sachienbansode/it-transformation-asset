@@ -1,4 +1,17 @@
 {
+  "2.34": [
+    "NIYTRI SOC and agent administration are Super Admin only by default — no existing role gets them. New roles to give when needed: SOC Admin (everything in SOC incl. SOC settings, device policy changes and usage reports), SOC Analyst (SOC screens, act on alerts), SOC Auditor (view only), Agent Admin (agent settings, installation keys, agent download, Device Health).",
+    "Device Policy, Device Data & Reports and Data Collection are now SOC-only (IT Asset roles no longer see them). Changing what devices collect stays Super Admin only. Usage reports: Super Admin and SOC Admin.",
+    "Agent Admins get their own Agent settings page (IT Assets › Device Health › Agent settings).",
+    "RED alert notifications go only to Super Admins and SOC roles."
+  ],
+  "2.33": [
+    "New module NIYTRI SOC (switch on / off in Modules; new role 'SOC Analyst'): SOC Overview, RED Alerts, Device Policy, Device Data & Reports, Data Collection, SOC Audit Trail, SOC Settings — device policy and data collection moved here from IT Assets / Admin.",
+    "RED / AMBER alerts raised automatically from what the agent reports: repeated failed sign-ins, device identity changed, agent uninstalled, antivirus off, disk encryption off, not-allowed software (RED); firewall off, unapproved local administrator, sign-in at night, agent not reporting (AMBER). Each rule can be switched off, its severity and limits changed.",
+    "Act on an alert: acknowledge, assign, investigate, raise an incident (linked ITSM ticket), add notes, resolve or close as false positive (note required), reopen. Every step is in the alert's trail, which cannot be changed. Filters by status, RED / AMBER, rule, employee, dates; PDF and CSV.",
+    "Real-time alerts: every new RED alert is e-mailed at once to one or more addresses (e-mail groups) and shown to SOC staff in IT Hub; optional AMBER e-mail list; RED alerts not acknowledged in time (default 30 min) are escalated to an escalation list. Test button for the e-mail lists.",
+    "SOC Audit Trail: every alert action, rule / policy / data-collection change and every report viewed or downloaded — date range, search, PDF and CSV."
+  ],
   "2.32": [
     "Daily sign-in and usage report (Excel): one row per employee, Windows user, computer and day — day start, first sign-in, first activity, last sign-out, last active, day end (IST), active / idle time, sign-ins, failed sign-ins; plus a 'Summary by employee' sheet (days used, earliest / average start, average / latest end, total and average active time). Device data › Daily usage › 'Daily report (Excel)', and on each device page. Super Admin only; downloads are audited.",
     "Device data: employee filter (searchable dropdown) for every tab and the report; Applications 'Who' now follows the employee / search filter.",
