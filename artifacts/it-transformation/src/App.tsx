@@ -49,7 +49,7 @@ import AgentCollection from "@/pages/agent-collection";
 import AgentChats from "@/pages/agent-chats";
 import DeviceData from "@/pages/device-data";
 import { SocOverview, SocAlerts, SocSettings, SocAudit } from "@/pages/soc";
-import { AgentPolicies, AgentWeb, AgentStatus, AgentAudit, AgentReport, AgentUsb } from "@/pages/agent";
+import { AgentPolicies, AgentWeb, AgentStatus, AgentAudit, AgentReport, AgentUsb, AgentNotify } from "@/pages/agent";
 import { AgentSettingsPage } from "@/components/assets-agent-admin";
 import ItsmChats from "@/pages/itsm-chats";
 import MyDevice from "@/pages/my-device";
@@ -118,7 +118,7 @@ const G = {
   licenses: guard("asset_licenses", AssetLicenses), contracts: guard("asset_contracts", AssetContracts), depreciation: guard("asset_depreciation", AssetDepreciation),
   handovers: guard("asset_allocations", AssetHandovers), employees: guard("asset_allocations", AssetEmployees), agents: guard("asset_registry|agent", AssetAgents), devicePolicy: guard("soc", DevicePolicy), software: guard("asset_registry", SoftwareCompliance), agentKeys: guard("asset_registry|agent", AgentKeys), agentInstall: guard("asset_registry|agent", AgentInstall), agentCollection: guard("agent|soc", AgentCollection), agentChats: guard("asset_registry", AgentChats), deviceData: guard("soc", DeviceData), itsmChats: ItsmChats,
   agentSettings: guard("agent", AgentSettingsPage),
-  agentPolicies: guard("agent", AgentPolicies), agentWeb: guard("agent", AgentWeb), agentStatus: guard("agent", AgentStatus), agentAudit: guard("agent", AgentAudit), agentReport: guard("agent", AgentReport), agentUsb: guard("agent", AgentUsb),   // 2.35
+  agentPolicies: guard("agent", AgentPolicies), agentWeb: guard("agent", AgentWeb), agentStatus: guard("agent", AgentStatus), agentAudit: guard("agent", AgentAudit), agentReport: guard("agent", AgentReport), agentUsb: guard("agent", AgentUsb), agentNotify: guard("agent", AgentNotify),   // 2.35
   socOverview: guard("soc", SocOverview), socAlerts: guard("soc", SocAlerts), socSettings: guard("soc", SocSettings), socAudit: guard("soc", SocAudit),   // 2.33 NIYTRI SOC
   audits: guard("asset_audits", AssetAudits), auditDetail: guard("asset_audits", AssetAuditDetail),
 };
@@ -216,6 +216,7 @@ function Router() {
               <Route path="/agent/audit" component={G.agentAudit} />
               <Route path="/agent/report" component={G.agentReport} />
               <Route path="/agent/usb" component={G.agentUsb} />
+              <Route path="/agent/notify" component={G.agentNotify} />
               <Route path="/soc/alerts" component={G.socAlerts} />
               <Route path="/soc/settings" component={G.socSettings} />
               <Route path="/soc/audit" component={G.socAudit} />

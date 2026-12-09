@@ -142,6 +142,8 @@ export async function reach(content: any) {
   const ds = await devices(); const a = content?.audience || { all: true };
   return ds.filter(d => rankFor(a, d) > 0).map(d => d.id as number);
 }
+/** 2.40: active computers a target reaches (push notifications) */
+export const devicesFor = (a: any) => reach({ audience: a });
 export async function makerChecker() {
   const [r] = rowsOf(await db.execute(sql`SELECT value FROM settings WHERE key = 'agentPolicies.makerChecker'`).catch(() => ({ rows: [] })));
   return r?.value === false || r?.value === "false" ? false : true;

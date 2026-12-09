@@ -9,6 +9,7 @@ import { sql } from "drizzle-orm";
 import { requireAuth } from "./auth";
 import { logAudit, getPerformedBy } from "./audit-logs";
 import { getAccess, can } from "../lib/rbac";
+import { sendPush } from "./agent-push";
 
 const router = Router();
 const rowsOf = (r: any) => (r.rows ?? r) as any[];
@@ -33,6 +34,8 @@ async function approvers() {
 const notify = (userId: number, title: string, message: string, type: string, link: string) =>
   db.execute(sql`INSERT INTO notifications (user_id, title, message, type, link) VALUES (${userId}, ${title}, ${message}, ${type}, ${link})`).catch(() => {});
 /** ask the device to report now so the change reaches it within about a minute */
+/** 2.40: also tell the computer itself (Windows notification from the NIYTRI tray) */
+const toPc = (agentId: number, title: string, body: string, severity = "info") => sendPush([agentId], { title, body, link: "/my-device", severity, source: "usb", by: "NIYTRI Agent", hours: 4 }).catch(() => null);
 const refresh = (agentId: number, by: string) => db.execute(sql`UPDATE asset_agents SET refresh_requested_at = now(), refresh_requested_by = ${by} WHERE id = ${agentId}`).catch(() => {});
 
 function window(body: any) {
@@ -107,6 +110,7 @@ router.post("/usb-requests/grant", requireAuth, wrap(async (req, res) => {
   const code = await setCode(r.id);
   if (+start <= Date.now()) await refresh(g.id, by);
   await audit(r.id, "grant", by, `${code}: USB (${MODES[w.mode]}) granted directly on ${g.hostname}, ${ist(start)} – ${ist(end)} IST — ${w.reason}`);
+  await toPc(g.id, `USB access ${code} granted`, `USB (${MODES[w.mode]}) ${+start <= Date.now() ? "is on now" : `from ${ist(start)}`} until ${ist(end)} IST. It switches off by itself.`);
   if (g.owner) await notify(g.owner, `USB access ${code} granted`, `USB (${MODES[w.mode]}) on ${g.hostname} from ${ist(start)} to ${ist(end)} IST.`, "success", "/my-device");
   res.status(201).json({ id: r.id, code, startsAt: start, endsAt: end });
 }));
@@ -126,6 +130,7 @@ router.post("/usb-requests/:id/:action", requireAuth, (req, _res, next) => ["app
     await db.execute(sql`UPDATE agent_usb_requests SET status = 'Approved', minutes = ${minutes}, decided_by = ${by}, decided_by_id = ${me}, decided_at = now(), decision_note = ${note || null}, starts_at = ${start.toISOString()}, ends_at = ${end.toISOString()} WHERE id = ${r.id}`);
     if (+start <= Date.now()) await refresh(r.agent_id, by);
     await audit(r.id, "approve", by, `${r.code} approved: USB (${MODES[r.mode]}) on ${r.hostname}, ${ist(start)} – ${ist(end)} IST${minutes !== r.minutes ? ` (shortened from ${r.minutes} to ${minutes} min)` : ""}${note ? ` — ${note}` : ""}`);
+    await toPc(r.agent_id, `USB access ${r.code} approved`, `USB (${MODES[r.mode]}) ${+start <= Date.now() ? "is on now" : `from ${ist(start)}`} until ${ist(end)} IST. It switches off by itself.`);
     if (r.employee_id) await notify(r.employee_id, `USB access ${r.code} approved`, `USB (${MODES[r.mode]}) on ${r.hostname} from ${ist(start)} to ${ist(end)} IST. It switches off by itself at the end.`, "success", "/my-device");
     return res.json({ ok: true, status: "Approved", startsAt: start, endsAt: end });
   }
@@ -134,6 +139,7 @@ router.post("/usb-requests/:id/:action", requireAuth, (req, _res, next) => ["app
     if (note.length < 5) return fail(res, 400, "Say why it is not approved");
     await db.execute(sql`UPDATE agent_usb_requests SET status = 'Rejected', decided_by = ${by}, decided_by_id = ${me}, decided_at = now(), decision_note = ${note} WHERE id = ${r.id}`);
     await audit(r.id, "reject", by, `${r.code} not approved — ${note}`);
+    await toPc(r.agent_id, `USB access ${r.code} not approved`, note, "warning");
     if (r.employee_id) await notify(r.employee_id, `USB access ${r.code} not approved`, note, "error", "/my-device");
     return res.json({ ok: true, status: "Rejected" });
   }
@@ -143,6 +149,7 @@ router.post("/usb-requests/:id/:action", requireAuth, (req, _res, next) => ["app
   await db.execute(sql`UPDATE agent_usb_requests SET status = 'Revoked', ends_at = least(ends_at, now()), ended_at = now(), ended_by = ${by}, decision_note = coalesce(decision_note || ' · ', '') || ${"Revoked: " + note} WHERE id = ${r.id}`);
   await refresh(r.agent_id, by);
   await audit(r.id, "revoke", by, `${r.code} revoked — USB on ${r.hostname} back to its policy now. ${note}`);
+  await toPc(r.agent_id, `USB access ${r.code} ended by IT`, note, "warning");
   if (r.employee_id) await notify(r.employee_id, `USB access ${r.code} ended by IT`, note, "warning", "/my-device");
   res.json({ ok: true, status: "Revoked" });
 }));
@@ -152,7 +159,11 @@ export async function usbTick() {
   const started = rowsOf(await db.execute(sql`UPDATE agent_usb_requests SET decision_note = decision_note WHERE status = 'Approved' AND starts_at <= now() AND starts_at > now() - interval '70 seconds' RETURNING agent_id`));
   for (const s of started) await refresh(s.agent_id, "USB window start");
   const ended = rowsOf(await db.execute(sql`UPDATE agent_usb_requests SET status = 'Expired', ended_at = now(), ended_by = 'Time window over' WHERE status = 'Approved' AND ends_at <= now() RETURNING id, code, agent_id`));
-  for (const e of ended) { await refresh(e.agent_id, "USB window end"); await audit(e.id, "expire", "NIYTRI Agent", `${e.code} ended — time window over; USB back to the device policy`); }
+  // 10 minutes before the end: warn on the computer once
+  const soon = rowsOf(await db.execute(sql`UPDATE agent_usb_requests SET warned_at = now() WHERE status = 'Approved' AND warned_at IS NULL AND starts_at <= now() AND ends_at <= now() + interval '10 minutes' AND ends_at > now() RETURNING agent_id, code, ends_at`));
+  for (const w of soon) await toPc(w.agent_id, `USB access ends at ${ist(w.ends_at).split(", ").pop()}`, `${w.code}: save and remove your USB drive — USB switches off in about 10 minutes.`, "warning");
+  for (const e of ended) { await toPc(e.agent_id, `USB access ${e.code} ended`, "USB storage is back to the company device policy.");
+    await refresh(e.agent_id, "USB window end"); await audit(e.id, "expire", "NIYTRI Agent", `${e.code} ended — time window over; USB back to the device policy`); }
   await db.execute(sql`UPDATE agent_usb_requests SET status = 'Expired', ended_at = now(), ended_by = 'Not approved in time', decision_note = 'Request expired: the asked start time passed 2 hours ago without a decision'
     WHERE status = 'Pending' AND coalesce(want_start, created_at + interval '22 hours') < now() - interval '2 hours'`);
 }

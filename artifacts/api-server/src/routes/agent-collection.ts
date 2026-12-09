@@ -62,7 +62,7 @@ router.put("/agent-collection/exclusions/:userId", requireAuth, wrap(async (req,
 }));
 /* ── 2.23: agent settings (Admin › Settings › IT Assets & Agent) ── */
 const NUM: [string, string, number, number, number][] = [   // key, label, min, max, default
-  ["checkinMinutes", "Health report every (minutes)", 5, 240, 15], ["retentionDays", "Keep health history / usage for (days)", 30, 3650, 180], ["chatAutoCloseDays", "Close resolved support chats after (days)", 1, 30, 3],
+  ["checkinMinutes", "Health report every (minutes)", 5, 240, 15], ["pulseMinutes", "Online signal & push notifications every (minutes)", 1, 10, 1], ["softwareHours", "Installed software list every (hours)", 6, 168, 24], ["retentionDays", "Keep health history / usage for (days)", 30, 3650, 180], ["chatAutoCloseDays", "Close resolved support chats after (days)", 1, 30, 3],
   ["t.diskFreePct", "Alert when free disk below (%)", 1, 50, 10], ["t.batteryHealthPct", "Alert when battery health below (%)", 10, 95, 60], ["t.patchDays", "Alert when no Windows update for (days)", 7, 180, 30],
   ["t.rebootDays", "Alert when not restarted for (days)", 3, 90, 14], ["t.offlineDays", "Offline after no report for (days)", 1, 60, 7], ["t.idleDays", "Idle after no use for (days)", 3, 180, 14],
 ];
@@ -76,7 +76,13 @@ async function readAgentSettings() {
 router.get("/agent-settings", requireAuth, wrap(async (req, res) => {
   if (!await canAgent(req)) return fail(res, 403, "Agent settings: Super Admin or Agent Admin only");
   const a = await getAccess(req);
-  return res.json({ values: await readAgentSettings(), fields: NUM.map(([key, label, min, max, def]) => ({ key, label, min, max, def })), canEdit: await canAgent(req, true) });
+  // 2.40: what the agent costs on the computers (from each device's own last report)
+  const [fp] = rowsOf(await db.execute(sql`SELECT count(*)::int AS devices,
+      round(avg((latest->'agent'->'self'->>'runCpuSec')::numeric), 1) AS "runCpuSec", round(max((latest->'agent'->'self'->>'runCpuSec')::numeric), 1) AS "runCpuSecMax",
+      round(avg((latest->'agent'->'self'->>'runSec')::numeric), 1) AS "runSec", round(avg((latest->'agent'->'self'->>'runMemMb')::numeric), 0) AS "runMemMb",
+      round(avg((latest->'agent'->'self'->>'monitorMemMb')::numeric), 0) AS "monitorMemMb", round(avg((latest->'agent'->'self'->>'monitorCpuPct')::numeric), 2) AS "monitorCpuPct"
+    FROM asset_agents WHERE status = 'Active' AND latest->'agent'->'self'->>'runCpuSec' IS NOT NULL`).catch(() => ({ rows: [{}] })));
+  return res.json({ values: await readAgentSettings(), fields: NUM.map(([key, label, min, max, def]) => ({ key, label, min, max, def })), canEdit: await canAgent(req, true), footprint: fp || {} });
 }));
 router.put("/agent-settings", requireAuth, wrap(async (req, res) => {
   if (!await canAgent(req, true)) return fail(res, 403, "Only the Super Admin or Agent Admin can change agent settings");

@@ -19,7 +19,7 @@ export type ModuleKey = typeof MODULES[number]["key"];
 
 /** API path (after /api) → module */
 const PATHS: [RegExp, ModuleKey][] = [
-  [/^\/(agent-polic|agent-audit|agent-collection|agent-settings|usb-requests|my-usb-requests)/, "agent"],   // 2.35: NIYTRI Agent
+  [/^\/(agent-polic|agent-audit|agent-collection|agent-settings|usb-requests|my-usb-requests|agent-push)/, "agent"],   // 2.35: NIYTRI Agent
   [/^\/(soc(\/|$)|device-policy|asset-agents\/data)/, "soc"],   // 2.33: SOC owns these screens
   [/^\/(dashboard|checklist|roadmap|retirements|applications|aibom|sbom|reports)(\/|$)/, "drishti"],
   [/^\/kpi/, "performance"],

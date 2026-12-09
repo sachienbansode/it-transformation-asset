@@ -33,12 +33,15 @@ const wrap = (fn: (req: Request, res: Response) => Promise<any>) => async (req: 
 /* ── settings ───────────────────────────────────────────────────────────── */
 export type Thresholds = { diskFreePct: number; batteryHealthPct: number; patchDays: number; offlineDays: number; rebootDays: number; idleDays: number };
 const DEF_T: Thresholds = { diskFreePct: 10, batteryHealthPct: 60, patchDays: 30, offlineDays: 7, rebootDays: 14, idleDays: 14 };
+/** 2.40: a device counts as online when it signalled within two online-signal periods (min 3 minutes) */
+let onlineWindowMins = 3;
 export async function agentSettings() {
   const col = await (await import("../lib/agent-collection")).collection();
   const rows = await db.select().from(settingsTable).where(like(settingsTable.key, "assetAgent.%"));
   const g = (k: string) => { let v: any = rows.find(r => r.key === k)?.value; if (typeof v === "string") { try { v = JSON.parse(v); } catch { /* keep */ } } return v; };
   const t = { ...DEF_T, ...(g("assetAgent.thresholds") || {}) };
-  return { requireSigned: g("assetAgent.requireSigned") === true, checkinMinutes: Math.min(240, Math.max(5, Number(g("assetAgent.checkinMinutes")) || 15)), retentionDays: Math.max(30, Number(g("assetAgent.retentionDays")) || 180), trackApps: col.apps && col.usage, collection: col, thresholds: t as Thresholds };
+  const pulseMinutes = Math.min(10, Math.max(1, Number(g("assetAgent.pulseMinutes")) || 1)); onlineWindowMins = Math.max(3, pulseMinutes * 2 + 1);   // 2.40
+  return { pulseMinutes, softwareHours: Math.min(168, Math.max(6, Number(g("assetAgent.softwareHours")) || 24)), requireSigned: g("assetAgent.requireSigned") === true, checkinMinutes: Math.min(240, Math.max(5, Number(g("assetAgent.checkinMinutes")) || 15)), retentionDays: Math.max(30, Number(g("assetAgent.retentionDays")) || 180), trackApps: col.apps && col.usage, collection: col, thresholds: t as Thresholds };
 }
 
 /* ── health rules → alerts + overall state ──────────────────────────────── */
@@ -340,7 +343,7 @@ publicAgentRouter.post("/agent/v1/checkin", wrap(async (req, res) => {
   void ds.autoTickets(ag.id).catch(e => console.error("auto tickets", e));
   void import("./device-live").then(m => m.suggestClosures(ag.id, h, now)).catch(e => console.error("close suggestions", e));
   void import("../lib/soc").then(m => m.kickSocScan()).catch(() => {});   // 2.33 NIYTRI SOC
-  const swDue = !ag.software_at || Date.now() - new Date(ag.software_at).getTime() > 23 * 3600_000;
+  const swDue = !ag.software_at || Date.now() - new Date(ag.software_at).getTime() > (st.softwareHours - 1) * 3600_000;   // 2.40 admin-set
   const latest = agentRelease();
   // ITH-091: rotate the device token every 30 days (signed agents only); the old token works until the new one is used
   let newToken: string | null = null;
@@ -348,7 +351,7 @@ publicAgentRouter.post("/agent/v1/checkin", wrap(async (req, res) => {
     newToken = crypto.randomBytes(32).toString("hex");
     await db.execute(sql`UPDATE asset_agents SET token_next_hash = ${sha(newToken)} WHERE id = ${ag.id}`);
   }
-  res.json({ ok: true, state, newToken, checkinMinutes: st.checkinMinutes, trackApps: track.apps, trackUsage: track.usage, sendSoftware: col.software && swDue && !Array.isArray(req.body?.software), collectLocks: col.lockEvents,
+  res.json({ ok: true, state, newToken, checkinMinutes: st.checkinMinutes, pulseMinutes: st.pulseMinutes, softwareHours: st.softwareHours, trackApps: track.apps, trackUsage: track.usage, sendSoftware: col.software && swDue && !Array.isArray(req.body?.software), collectLocks: col.lockEvents,
     // 2.35: settings from NIYTRI Agent device policies (+ the SOC screen-lock rule when no policy sets it)
     enforce: await (async () => { const comp: any = await import("../lib/compliance").then(m => m.enforcement(ag.platform)).catch(() => ({}));
       return (await import("../lib/agent-policies").then(m => m.policyFor(ag.id, comp.screenLockSecs || null)).catch(e => { console.error("agent policy", e?.message); return null; })) || comp; })(),
@@ -385,7 +388,10 @@ publicAgentRouter.get("/agent/v1/pulse", wrap(async (req, res) => {
   if (limited(`pulse:${ag.id}`, 6, 60_000)) return fail(res, 429, "Too often");
   const [r] = rowsOf(await db.execute(sql`UPDATE asset_agents SET last_pulse_at = now() WHERE id = ${ag.id}
       RETURNING (refresh_requested_at IS NOT NULL AND (last_seen_at IS NULL OR refresh_requested_at > last_seen_at)) AS refresh`));
-  res.json({ refresh: !!r?.refresh });
+  // 2.40: push notifications waiting for this computer (agent 1.6+ shows them from the tray); only sent when there are any
+  const msgs = /^1\.([6-9]|\d{2,})\.|^[2-9]\./.test(String(ag.agent_version || "")) ? rowsOf(await db.execute(sql`UPDATE agent_messages SET delivered_at = now() WHERE id IN (SELECT id FROM agent_messages WHERE agent_id = ${ag.id} AND delivered_at IS NULL AND expires_at > now() ORDER BY id LIMIT 5)
+      RETURNING id, title, body, link, severity, expires_at AS "expiresAt"`)) : [];
+  res.json(msgs.length ? { refresh: !!r?.refresh, msgs } : { refresh: !!r?.refresh });
 }));
 
 /** 2.35: the device reports which policy settings it applied */
@@ -605,7 +611,7 @@ router.get("/asset-agents", requireAuth, wrap(async (_req, res) => {
 
 /** Health, usage and software for one register asset (Asset Registry › view › Health). */
 /** Online = the device was in contact in the last 3 minutes (1-minute pulse from agent 1.1.7, or a full check-in). */
-export const ONLINE_SQL = (p: string) => sql.raw(`(${p}status = 'Active' AND greatest(coalesce(${p}last_pulse_at, 'epoch'), coalesce(${p}last_seen_at, 'epoch')) > now() - interval '3 minutes')`);
+export const ONLINE_SQL = (p: string) => sql.raw(`(${p}status = 'Active' AND greatest(coalesce(${p}last_pulse_at, 'epoch'), coalesce(${p}last_seen_at, 'epoch')) > now() - interval '${Math.round(onlineWindowMins)} minutes')`);
 export const AG_COLS = sql`id, hostname, serial_number AS "serialNumber", platform, os_name AS "osName", os_version AS "osVersion", agent_version AS "agentVersion", last_user AS "lastUser",
       last_seen_at AS "lastSeenAt", enrolled_at AS "enrolledAt", health_state AS "healthState", latest, status, software_at AS "softwareAt", manufacturer, model, asset_id AS "assetId", user_id AS "userId",
       last_pulse_at AS "lastPulseAt", refresh_requested_at AS "refreshRequestedAt", refresh_requested_by AS "refreshRequestedBy", ${ONLINE_SQL("")} AS online,

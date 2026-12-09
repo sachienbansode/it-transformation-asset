@@ -1,5 +1,5 @@
 import { ForcePasswordChange } from "@/components/account-security";
-import { Info, PackageSearch, Workflow, PlugZap, ShieldAlert, Siren, Settings2 as SocCog, ScrollText as SocLog, Database as SocDb, Activity as SocAct, Globe as AgWeb, KeyRound as AgKey, FileBarChart as AgRep, Usb as AgUsb } from "lucide-react";
+import { Info, PackageSearch, Workflow, PlugZap, ShieldAlert, Siren, Settings2 as SocCog, ScrollText as SocLog, Database as SocDb, Activity as SocAct, Globe as AgWeb, KeyRound as AgKey, FileBarChart as AgRep, Usb as AgUsb, BellRing as AgBell } from "lucide-react";
 import { usePresenceHeartbeat, useMyPresence, PresenceDot, PRESENCE_LABEL, setMyPresence } from "@/lib/presence";
 import React, { useState, useEffect, useCallback } from "react";
 import { Link, useLocation } from "wouter";
@@ -104,6 +104,7 @@ const DEEP_LINKS: { href: string; label: string; section: string; module?: strin
   { href: "/agent/web", label: "Website control (block / allow sites and categories)", section: "NIYTRI Agent", module: "agent", words: "website block allow category social media gmail url filter browser chrome edge firefox" },
   { href: "/agent/status", label: "Device policy status per computer", section: "NIYTRI Agent", module: "agent", words: "applied failed pending policy device status" },
   { href: "/agent/report", label: "Device policy compliance report by role", section: "NIYTRI Agent", module: "agent", words: "compliance report role hod cxo employee missing compliant policy applied" },
+  { href: "/agent/notify", label: "Send a notification to computers (push)", section: "NIYTRI Agent", module: "agent", words: "push notification message broadcast alert computers tray toast" },
   { href: "/agent/usb", label: "Temporary USB access requests (approve)", section: "NIYTRI Agent", module: "agent", words: "usb pen drive temporary access request approve grant" },
   { href: "/my-device", label: "Request temporary USB access (My Device)", section: "My Workspace", words: "usb pen drive request temporary access" },
   { href: "/agent/audit", label: "Agent audit trail", section: "NIYTRI Agent", module: "agent", words: "agent audit trail log history who changed" },
@@ -148,6 +149,7 @@ const AGENT_ITEMS = [
   { href: "/agent/status", label: "Policy Status", icon: Monitor, module: "agent" },
   { href: "/agent/report", label: "Compliance Report", icon: AgRep, module: "agent" },
   { href: "/agent/usb", label: "USB Access Requests", icon: AgUsb, module: "agent" },
+  { href: "/agent/notify", label: "Notifications to Computers", icon: AgBell, module: "agent" },
   { href: "/asset-agents/collection", label: "Data Collection", icon: SocDb, module: "agent|soc" },
   { href: "/asset-agents/settings", label: "Agent Settings", icon: SocCog, module: "agent" },
   { href: "/asset-agents/keys", label: "Installation Keys", icon: AgKey, module: "asset_registry|agent" },

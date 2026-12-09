@@ -261,7 +261,7 @@ export function AgentAudit() {
   const [from, setFrom] = useState(istDay(29)); const [to, setTo] = useState(istDay()); const [q, setQ] = useState("");
   const { data, isLoading } = useQuery<any>({ queryKey: ["agent-audit", from, to, q], queryFn: () => apiFetch(`/agent-audit?${new URLSearchParams({ from, to, q })}`) });
   const rows: any[] = data?.rows || []; const ref = useRef<HTMLDivElement>(null);
-  const AREA: Record<string, string> = { agent_policy: "Device policy", usb_request: "USB access", device: "Device (agent report)", asset_agent: "Device / agent", asset_agent_code: "Installation key", asset_agent_alert: "Health item", agent_tracking: "Tracking rule", device_chat: "Device chat", setting: "Agent settings / data collection" };
+  const AREA: Record<string, string> = { agent_policy: "Device policy", usb_request: "USB access", agent_push: "Notification to computers", device: "Device (agent report)", asset_agent: "Device / agent", asset_agent_code: "Installation key", asset_agent_alert: "Health item", agent_tracking: "Tracking rule", device_chat: "Device chat", setting: "Agent settings / data collection" };
   return <div className="space-y-3 max-w-7xl bg-background" ref={ref} data-testid="agent-audit">
     <Head icon={ScrollText} title="Agent Audit Trail" sub="Every device policy change and approval, push, key, install / uninstall, setting and data-collection change. Read-only." right={<div className="flex gap-2"><PdfButton target={ref} name="Agent_audit_trail" title="NIYTRI Agent — audit trail" subtitle={`${fmtDate(from)} to ${fmtDate(to)}`} label="PDF" />
       <Button size="sm" variant="outline" className="gap-1" onClick={() => csvDl(rows.map(r => ({ ...r, at: fmtDateTime(r.at), area: AREA[r.area] || r.area })), [["When", "at"], ["Area", "area"], ["Action", "action"], ["By", "by"], ["Details", "summary"]], "Agent_audit_trail")}><Download className="w-4 h-4" />CSV</Button></div>} />
@@ -403,4 +403,69 @@ export function MyUsbAccess() {
     {open && <Dialog open onOpenChange={o => !o && !busy && setOpen(false)}><DialogContent className="max-w-2xl"><DialogHeader><DialogTitle>Request temporary USB access</DialogTitle><DialogDescription>Up to 3 hours on your own computer. IT approves; you get a notification.</DialogDescription></DialogHeader>
       <UsbForm devices={data.devices} onSubmit={send} busy={busy} /></DialogContent></Dialog>}
   </CardContent></Card>;
+}
+
+/* ─── 2.40 Push notifications to computers ─── */
+const SEVC: Record<string, string> = { info: "bg-blue-50 text-blue-700 dark:bg-blue-900/20 dark:text-blue-300", warning: "bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-300", critical: "bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-300" };
+export function AgentNotify() {
+  const { toast } = useToast(); const qc = useQueryClient();
+  const { data, isLoading } = useQuery<any>({ queryKey: ["agent-push"], queryFn: () => apiFetch("/agent-push"), refetchInterval: 30_000 });
+  const { data: opts } = useQuery<any>({ queryKey: ["agent-policy-options"], queryFn: () => apiFetch("/agent-policy-options") });
+  const [f, setF] = useState<any>({ title: "", body: "", link: "", severity: "info", hours: 24, audience: { all: true } });
+  const [busy, setBusy] = useState(false); const [q, setQ] = useState(""); const [page, setPage] = useState(1); const [open, setOpen] = useState<any>(null);
+  const a = f.audience; const setA = (k: string, v: any) => setF((x: any) => ({ ...x, audience: { ...x.audience, [k]: v } }));
+  const all: any[] = data?.rows || []; const qq = q.trim().toLowerCase();
+  const rows0 = all.filter(r => !qq || [r.batch, r.title, r.body, r.by, r.source].some(x => String(x || "").toLowerCase().includes(qq)));
+  const PAGE = 15; const pages = Math.max(1, Math.ceil(rows0.length / PAGE)); const pg = Math.min(page, pages); const rows = rows0.slice((pg - 1) * PAGE, pg * PAGE);
+  async function send() {
+    setBusy(true);
+    try { const r = await apiFetch<any>("/agent-push", { method: "POST", headers: { "X-No-Confirm": "1" }, body: JSON.stringify({ ...f, audience: a.all ? { all: true } : { departments: a.departments || [], roles: (a.roles || []).map(Number), users: (a.users || []).map(Number), agents: (a.agents || []).map(Number) } }) });
+      toast({ title: `${r.batch} sent to ${r.computers} computer(s)`, description: "Shown on each computer at its next online signal." }); setF({ ...f, title: "", body: "", link: "" }); qc.invalidateQueries({ queryKey: ["agent-push"] }); }
+    catch (e: any) { toast({ title: "Not sent", description: e.message, variant: "destructive" }); } finally { setBusy(false); }
+  }
+  return <div className="space-y-3 max-w-7xl" data-testid="agent-notify">
+    <Head icon={Send} title="Notifications to Computers" sub="Send a Windows notification through the NIYTRI agent — to everyone or chosen departments, roles, employees or computers. It appears from the NIYTRI tray within about a minute (agent 1.6+); clicking it opens the link." />
+    {data?.devices && <div className="text-xs text-muted-foreground">{data.devices.ready} of {data.devices.active} active computers can show notifications (agent 1.6+; the rest update themselves). Messages wait up to the chosen hours for computers that are off.</div>}
+    {data?.canSend && <Card><CardContent className="p-4 grid gap-3" data-testid="push-form">
+      <div className="grid sm:grid-cols-3 gap-3">
+        <div className="sm:col-span-2 space-y-1"><div className="text-xs font-medium">Title * <span className="text-muted-foreground">({f.title.length}/63)</span></div><Input maxLength={63} value={f.title} onChange={e => setF({ ...f, title: e.target.value })} placeholder="e.g. Restart today for the security update" data-testid="push-title" /></div>
+        <div className="space-y-1"><div className="text-xs font-medium">Type</div><select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={f.severity} onChange={e => setF({ ...f, severity: e.target.value })} data-testid="push-sev"><option value="info">Information</option><option value="warning">Warning</option><option value="critical">Critical</option></select></div>
+      </div>
+      <div className="space-y-1"><div className="text-xs font-medium">Message * <span className="text-muted-foreground">({f.body.length}/250)</span></div><Textarea rows={2} maxLength={250} value={f.body} onChange={e => setF({ ...f, body: e.target.value })} placeholder="Save your work and restart before 6 PM. IT Helpdesk ext. 200." data-testid="push-body" /></div>
+      <div className="grid sm:grid-cols-3 gap-3">
+        <div className="sm:col-span-2 space-y-1"><div className="text-xs font-medium">Opens when clicked (optional)</div><Input value={f.link} onChange={e => setF({ ...f, link: e.target.value })} placeholder="/my-policies or https://…" /></div>
+        <div className="space-y-1"><div className="text-xs font-medium">Keep for computers that are off</div><select className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={f.hours} onChange={e => setF({ ...f, hours: Number(e.target.value) })}>{[1, 4, 8, 24, 48, 72].map(h => <option key={h} value={h}>{h} hours</option>)}</select></div>
+      </div>
+      <div className="rounded-lg border p-3 space-y-2"><div className="text-xs font-semibold">Send to</div>
+        <div className="flex gap-4 text-sm"><label className="flex items-center gap-2"><input type="radio" checked={!!a.all} onChange={() => setF({ ...f, audience: { all: true } })} />Everyone (all computers)</label><label className="flex items-center gap-2"><input type="radio" checked={!a.all} onChange={() => setF({ ...f, audience: { all: false, departments: [], roles: [], users: [], agents: [] } })} data-testid="push-custom" />Chosen people / computers</label></div>
+        {!a.all && <div className="pl-6 grid sm:grid-cols-2 gap-2">
+          <SearchMulti options={opts?.departments || []} value={a.departments || []} onChange={v => setA("departments", v)} placeholder="Add department…" />
+          <SearchMulti options={opts?.roles || []} value={(a.roles || []).map(String)} onChange={v => setA("roles", v)} placeholder="Add role…" />
+          <SearchMulti options={opts?.people || []} value={(a.users || []).map(String)} onChange={v => setA("users", v)} placeholder="Add employee…" testId="push-users" />
+          <SearchMulti options={opts?.devices || []} value={(a.agents || []).map(String)} onChange={v => setA("agents", v)} placeholder="Add computer…" />
+        </div>}
+      </div>
+      <div><Button className="gap-2" disabled={busy || f.title.trim().length < 3 || f.body.trim().length < 3} onClick={send} data-testid="push-send">{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}Send notification</Button></div>
+    </CardContent></Card>}
+    <div className="flex items-center gap-2"><div className="text-sm font-semibold">Sent</div><div className="relative ml-auto w-72"><Search className="w-4 h-4 absolute left-2.5 top-2.5 text-muted-foreground" /><Input className="pl-8 h-9" placeholder="Search…" value={q} onChange={e => { setQ(e.target.value); setPage(1); }} /></div></div>
+    <Card><CardContent className="p-0 overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-left text-[11px] uppercase tracking-wider text-muted-foreground border-b"><th className="p-2.5">Sent</th><th className="p-2.5">Notification</th><th className="p-2.5">From</th><th className="p-2.5">Delivered</th></tr></thead>
+      <tbody>{isLoading && <tr><td colSpan={4} className="p-6 text-center text-muted-foreground">Loading…</td></tr>}
+        {rows.map(r => <tr key={r.batch} className="border-b last:border-0 align-top cursor-pointer hover:bg-muted/40" onClick={() => setOpen(r)} data-testid={`push-row-${r.batch}`}>
+          <td className="p-2.5 text-xs whitespace-nowrap"><b>{r.batch}</b><div className="text-muted-foreground">{fmtDateTime(r.at)}</div></td>
+          <td className="p-2.5 text-xs"><span className={cn("rounded-full px-2 py-0.5 text-[10px] font-semibold mr-1.5", SEVC[r.severity])}>{r.severity}</span><b>{r.title}</b><div className="text-muted-foreground">{r.body}</div></td>
+          <td className="p-2.5 text-xs">{r.source === "manual" ? String(r.by || "").replace(/ <.*>$/, "") : r.source === "usb" ? "USB access (automatic)" : r.source}</td>
+          <td className="p-2.5 text-xs whitespace-nowrap"><b>{r.delivered}</b> / {r.computers}{r.expired ? <div className="text-muted-foreground">{r.expired} expired (computer off)</div> : null}</td></tr>)}
+        {!isLoading && !rows.length && <tr><td colSpan={4} className="p-6 text-center text-muted-foreground">Nothing sent yet.</td></tr>}</tbody></table></CardContent></Card>
+    <Pager page={pg} pages={pages} total={rows0.length} size={PAGE} onPage={setPage} />
+    {open && <PushDetail r={open} onClose={() => setOpen(null)} />}
+  </div>;
+}
+function PushDetail({ r, onClose }: { r: any; onClose: () => void }) {
+  const { data } = useQuery<any>({ queryKey: ["agent-push", r.batch], queryFn: () => apiFetch(`/agent-push/${r.batch}`) });
+  return <Dialog open onOpenChange={o => !o && onClose()}><DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto" data-testid="push-detail">
+    <DialogHeader><DialogTitle>{r.batch} — {r.title}</DialogTitle><DialogDescription>{r.body}</DialogDescription></DialogHeader>
+    <table className="w-full text-xs"><thead><tr className="text-left text-muted-foreground border-b"><th className="p-1.5">Computer</th><th className="p-1.5">Employee</th><th className="p-1.5">Agent</th><th className="p-1.5">Delivered</th></tr></thead>
+      <tbody>{(data?.rows || []).map((x: any) => <tr key={x.id} className="border-b last:border-0"><td className="p-1.5">{x.hostname}</td><td className="p-1.5">{x.employee || "—"}</td><td className="p-1.5">{x.agentVersion || "—"}</td>
+        <td className="p-1.5">{x.deliveredAt ? fmtDateTime(x.deliveredAt) : new Date(x.expiresAt).getTime() < Date.now() ? <span className="text-muted-foreground">expired — computer was off</span> : <span className="text-amber-700">waiting (updates to 1.6 or comes online)</span>}</td></tr>)}</tbody></table>
+  </DialogContent></Dialog>;
 }

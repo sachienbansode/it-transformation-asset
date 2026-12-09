@@ -1,4 +1,10 @@
 {
+ "2.40": [
+  "Agent intervals set by the administrator (NIYTRI Agent › Agent Settings): health report every 5–240 minutes, online signal & push notifications every 1–10 minutes, installed-software list every 6–168 hours. Computers re-schedule themselves at their next report; online status follows the chosen signal interval.",
+  "Load on each computer shown in Agent Settings: reports and signals per day, estimated CPU per day, and the measured time, CPU and memory each computer reports for the agent itself.",
+  "Notifications to Computers (NIYTRI Agent): send a Windows notification to everyone or chosen departments, roles, employees or computers (title, message, type, optional link, how long to keep for computers that are off). Delivered with the online signal — no extra connection; delivery tracked per computer. Temporary USB access sends approved / not approved / ends in 10 minutes / ended notices automatically.",
+  "Agent 1.6.0 (devices update themselves): shows notifications from the NIYTRI tray and opens the link on click; follows the admin-set intervals; runs health reports at low priority; does not re-apply unchanged device policies (re-checks every 6 hours); fewer process look-ups per run."
+ ],
  "2.39": [
   "About page lists every module and feature, including NIYTRI Agent (device policies, BFSI defaults, history, website control, compliance report, temporary USB access), NIYTRI SOC (RED alerts, e-mail groups, investigation trail, reports), policy read / accept groups, supporting files, PDF exports, asset reassignment and the new roles; agent version history now shows 1.4.0, 1.5.0 and 1.5.1."
  ],

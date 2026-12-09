@@ -243,7 +243,7 @@ router.get("/agent-audit", requireAuth, wrap(async (req, res) => {
   const from = day(req.query.from) || new Date(Date.now() + 330 * 60e3 - 29 * 86400e3).toISOString().slice(0, 10), to = day(req.query.to) || new Date(Date.now() + 330 * 60e3).toISOString().slice(0, 10);
   const q = String(req.query.q || "").trim().toLowerCase();
   const rows = rowsOf(await db.execute(sql`SELECT id, performed_at AS at, entity_type AS area, entity_id AS "entityId", action, performed_by AS "by", summary FROM audit_logs
-    WHERE (entity_type IN ('agent_policy', 'usb_request', 'device', 'asset_agent', 'asset_agent_code', 'asset_agent_alert', 'agent_tracking', 'device_chat') OR (entity_type = 'setting' AND action LIKE 'agent_%'))
+    WHERE (entity_type IN ('agent_policy', 'usb_request', 'agent_push', 'device', 'asset_agent', 'asset_agent_code', 'asset_agent_alert', 'agent_tracking', 'device_chat') OR (entity_type = 'setting' AND action LIKE 'agent_%'))
       AND (performed_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN ${from}::date AND ${to}::date AND (${q} = '' OR lower(concat_ws(' ', action, performed_by, summary)) LIKE ${"%" + q + "%"})
     ORDER BY performed_at DESC LIMIT 5000`));
   res.json({ from, to, rows });

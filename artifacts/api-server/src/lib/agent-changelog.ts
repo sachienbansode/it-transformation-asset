@@ -2,6 +2,8 @@
  *  Add a new entry at the top whenever $AgentVersion in agent/ITHubAgent.ps1 changes. */
 export type AgentChange = { version: string; date: string; title: string; items: string[]; upgrade?: string };
 export const AGENT_CHANGES: AgentChange[] = [
+  { version: "1.6.0", date: "2026-12-08", title: "Push notifications and lighter running",
+    items: ["Shows notifications from IT as Windows notifications from the NIYTRI tray; clicking opens the linked page", "Report, online-signal and software-list intervals follow the Agent settings in IT Hub", "Health reports run at low priority; unchanged device policies are not re-applied (re-checked every 6 hours); fewer process look-ups per run"], upgrade: "Automatic." },
   { version: "1.5.1", date: "2026-12-08", title: "Temporary USB access",
     items: ["Turns USB on for an approved window (at most 3 hours) and back to the device policy when it ends", "Switches USB back by itself at the end time even when the computer is offline"], upgrade: "Automatic." },
   { version: "1.5.0", date: "2026-12-08", title: "NIYTRI device policies",

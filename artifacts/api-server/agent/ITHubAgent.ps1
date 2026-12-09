@@ -9,7 +9,7 @@
 #>
 param([switch]$Collect, [switch]$UsageMonitor, [switch]$Pulse, [switch]$Once)
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '1.5.1'
+$AgentVersion = '1.6.0'
 $Root = Join-Path $env:ProgramData 'ITHubAgent'
 $UsageDir = Join-Path $Root 'usage'
 $ConfigFile = Join-Path $Root 'config.json'      # readable by users (URL, settings)
@@ -141,6 +141,28 @@ if ($UsageMonitor) {
     $tray.Visible = $true
   } catch { $tray = $null }
   if ($tray) {
+    # 1.6.0 (ITH-249) notifications from IT: every 15 s only the inbox file's time is checked (very light)
+    $script:ibAt = [datetime]::MinValue; $script:ibLink = $null
+    $seenFile = Join-Path $env:LOCALAPPDATA 'ITHubAgent\seen.json'
+    $showInbox = {
+      try {
+        $ib = Join-Path $Root 'inbox.json'; if (-not (Test-Path $ib)) { return }
+        $w = (Get-Item $ib).LastWriteTime; if ($w -le $script:ibAt) { return }; $script:ibAt = $w
+        $seen = @(Try-Get { Get-Content $seenFile -Raw | ConvertFrom-Json } @())
+        foreach ($m in @(Get-Content $ib -Raw | ConvertFrom-Json)) {
+          if (-not $m -or ($seen -contains [int]$m.id) -or ($m.expiresAt -and ([datetime]$m.expiresAt) -lt (Get-Date))) { continue }
+          $ico = switch ("$($m.severity)") { 'critical' { [System.Windows.Forms.ToolTipIcon]::Error } 'warning' { [System.Windows.Forms.ToolTipIcon]::Warning } default { [System.Windows.Forms.ToolTipIcon]::Info } }
+          $script:ibLink = "$($m.link)"; $tray.ShowBalloonTip(15000, "$($m.title)", "$($m.body)", $ico)
+          $seen = @($seen + [int]$m.id | Select-Object -Last 200)
+          New-Item -ItemType Directory -Force -Path (Split-Path $seenFile) | Out-Null; (ConvertTo-Json -InputObject $seen -Compress) | Set-Content $seenFile -Encoding UTF8
+          $script:ibAt = [datetime]::MinValue; break   # one at a time; the next one shows on the next check (15 s)
+        }
+      } catch { }
+    }
+    $tray.add_BalloonTipClicked({ $c = Try-Get { Get-Content $ConfigFile -Raw | ConvertFrom-Json }; $l = $script:ibLink
+      if ($l -match '^https://') { Start-Process $l } elseif ($c.url) { Start-Process ("$($c.url)" + $(if ($l) { $l } else { '/my-device' })) } })
+    $ibTimer = New-Object System.Windows.Forms.Timer; $ibTimer.Interval = 15000
+    $ibTimer.add_Tick({ & $showInbox }); $ibTimer.Start()
     & $tick
     $timer = New-Object System.Windows.Forms.Timer; $timer.Interval = 60000
     $timer.add_Tick({ & $tick; if (-not $script:iconOk) { $ic = Get-TrayIcon; if ($ic) { $tray.Icon = $ic; $script:iconOk = $true } } })
@@ -162,6 +184,13 @@ if ($Pulse) {
     $token = [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($sec.tokenProtected), $null, 'LocalMachine'))
     $pu = "$($cfg.url)/api/agent/v1/pulse"
     $r = Invoke-RestMethod -Method Get -Uri $pu -Headers (Sign-Headers $token 'GET' $pu $null) -TimeoutSec 20 -UseBasicParsing
+    # 1.6.0 (ITH-249) push notifications from IT: kept in inbox.json; the tray in the user's session shows them
+    if ($r.msgs) {
+      $ib = Join-Path $Root 'inbox.json'; $old = @(Try-Get { Get-Content $ib -Raw | ConvertFrom-Json } @())
+      $keep = @($old | Where-Object { $_.expiresAt -and ([datetime]$_.expiresAt) -gt (Get-Date) }) + @($r.msgs)
+      (ConvertTo-Json -InputObject @($keep | Select-Object -Last 20) -Depth 3 -Compress) | Set-Content $ib -Encoding UTF8
+      Log "$(@($r.msgs).Count) notification(s) from IT received"
+    }
     if ($r.refresh) {
       Log 'Refresh requested from IT Hub - collecting now'
       $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -192,6 +221,7 @@ $appKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\ITHubAgent'
 if (Test-Path $appKey) { Set-ItemProperty -Path $appKey -Name DisplayVersion -Value $AgentVersion -ErrorAction SilentlyContinue }
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 Add-Type -AssemblyName System.Security
+try { (Get-Process -Id $PID).PriorityClass = 'BelowNormal' } catch { }   # 1.6.0: never compete with the user's work
 $script:RunStart = Get-Date
 $cfg = Get-Content $ConfigFile -Raw | ConvertFrom-Json
 $sec = Get-Content $SecretFile -Raw | ConvertFrom-Json
@@ -303,12 +333,13 @@ $access = [ordered]@{
 # ---- this agent (ITH-097)
 $tasks = [ordered]@{}
 foreach ($tn in 'IT Hub Agent', 'IT Hub Agent Usage', 'IT Hub Agent Pulse') { $tasks[$tn] = Try-Get { "$((Get-ScheduledTask -TaskName $tn -ErrorAction Stop).State)" } 'Missing' }
-$monRunning = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*ITHubAgent.ps1*-UsageMonitor*' }).Count -gt 0
+$monList = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*ITHubAgent.ps1*-UsageMonitor*' })
+$monRunning = $monList.Count -gt 0
 $errs = @(Try-Get { Get-Content $LogFile -Tail 300 | Where-Object { $_ -match 'failed|error|rejected' -and $_ -ge (Get-Date).AddDays(-1).ToString('yyyy-MM-dd HH:mm') } } @())
 # ---- what the agent itself uses (ITH-114): this health report run, and the tray / usage monitor that stays running
 $me = Try-Get { Get-Process -Id $PID }
 $cores = [math]::Max(1, [int](Try-Get { (Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors } 1))
-$monProcs = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*ITHubAgent.ps1*-UsageMonitor*' } | ForEach-Object { Try-Get { Get-Process -Id $_.ProcessId } } | Where-Object { $_ })
+$monProcs = @($monList | ForEach-Object { Try-Get { Get-Process -Id $_.ProcessId } } | Where-Object { $_ })
 $monCpu = [double](($monProcs | Measure-Object -Property CPU -Sum).Sum); $monMem = [double](($monProcs | Measure-Object -Property WorkingSet64 -Sum).Sum)
 $monUp = if ($monProcs.Count) { [math]::Max(1, ((Get-Date) - ($monProcs | Sort-Object StartTime | Select-Object -First 1).StartTime).TotalSeconds) } else { 0 }
 $self = [ordered]@{
@@ -363,7 +394,8 @@ foreach ($e in @($evs | Where-Object { $_.RecordId -gt $lastRec } | Sort-Object 
   if ($signIns.Count -ge 500) { break }
 }
 $body.signIns = $signIns
-if ($cfg.sendSoftware -ne $false -and (-not $cfg.softwareAt -or ((Get-Date) - [datetime]$cfg.softwareAt).TotalHours -gt 23)) {
+$swEvery = if ($cfg.softwareHours) { [math]::Max(6, [int]$cfg.softwareHours) - 1 } else { 23 }
+if ($cfg.sendSoftware -ne $false -and (-not $cfg.softwareAt -or ((Get-Date) - [datetime]$cfg.softwareAt).TotalHours -gt $swEvery)) {
   $sw = foreach ($k in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*') {
     Try-Get { Get-ItemProperty $k | Where-Object { $_.DisplayName -and -not $_.SystemComponent } | ForEach-Object { [pscustomobject]@{ name = $_.DisplayName; version = $_.DisplayVersion; publisher = $_.Publisher; installDate = $_.InstallDate } } } @()
   }
@@ -380,12 +412,24 @@ try {
   $cfg | Add-Member -NotePropertyName trackApps -NotePropertyValue ([bool]$r.trackApps) -Force
   $cfg | Add-Member -NotePropertyName trackUsage -NotePropertyValue ($r.trackUsage -ne $false) -Force
   $cfg | Add-Member -NotePropertyName lastCheckin -NotePropertyValue (Get-Date).ToString('o') -Force
+  # 1.6.0 (ITH-249) how often to report is set by the administrator in IT Hub: re-schedule only when it changes
+  if ($r.softwareHours) { $cfg | Add-Member -NotePropertyName softwareHours -NotePropertyValue ([int]$r.softwareHours) -Force }
+  foreach ($iv in @(@{ n = 'IT Hub Agent'; k = 'checkinMinutes'; v = [int]$r.checkinMinutes; min = 5; boot = $true }, @{ n = 'IT Hub Agent Pulse'; k = 'pulseMinutes'; v = [int]$r.pulseMinutes; min = 1; boot = $false })) {
+    if ($iv.v -ge $iv.min -and [int]$cfg.($iv.k) -ne $iv.v) {
+      try { $tr = @(New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes($iv.v) -RepetitionInterval (New-TimeSpan -Minutes $iv.v)); if ($iv.boot) { $tr = @((New-ScheduledTaskTrigger -AtStartup)) + $tr }
+        Set-ScheduledTask -TaskName $iv.n -Trigger $tr -ErrorAction Stop | Out-Null
+        $cfg | Add-Member -NotePropertyName $iv.k -NotePropertyValue $iv.v -Force; Log "$($iv.n) now runs every $($iv.v) min (set in IT Hub)" } catch { Log "Could not change $($iv.n) schedule: $($_.Exception.Message)" }
+    }
+  }
   ($cfg | ConvertTo-Json) | Set-Content $ConfigFile -Encoding UTF8
   Log "Check-in OK: $($r.state)"
   if ($r.newToken) { Save-NewToken ([string]$r.newToken) }
   # 1.5.0 (ITH-233) NIYTRI device policies, applied as SYSTEM: screen lock, USB storage, Remote Desktop, Guest, autorun,
   # firewall, website block / allow lists (Chrome, Edge, Firefox). Each item reports ok or the error back to IT Hub.
-  if ($r.enforce) {
+  # 1.6.0: settings unchanged and applied OK in the last 6 hours -> nothing to do (keeps each run light)
+  $pf0 = Join-Path $Root 'policy-state.json'; $prev = Try-Get { Get-Content $pf0 -Raw | ConvertFrom-Json }
+  $samePolicy = $r.enforce -and $prev -and $prev.hash -eq "$($r.enforce.hash)" -and $prev.ok -and ((Get-Date) - [datetime]$prev.at).TotalHours -lt 6 -and -not $r.enforce.usbUntil
+  if ($r.enforce -and -not $samePolicy) {
     $e = $r.enforce; $res = [ordered]@{}
     function Set-Reg([string]$path, [string]$name, $value, [string]$type = 'DWord') { if (-not (Test-Path $path)) { New-Item -Path $path -Force | Out-Null }; New-ItemProperty -Path $path -Name $name -Value $value -PropertyType $type -Force | Out-Null }
     function Clear-RegValues([string]$path) { if (Test-Path $path) { Remove-Item -Path $path -Recurse -Force -ErrorAction SilentlyContinue } }
@@ -425,7 +469,7 @@ try {
     if (-not $last -or $last.hash -ne $e.hash -or $bad -or ((Get-Date) - [datetime]$last.at).TotalMinutes -gt 60) {
       try { $pb = [Text.Encoding]::UTF8.GetBytes((@{ hash = "$($e.hash)"; results = $res } | ConvertTo-Json -Depth 4 -Compress)); $pu = "$($cfg.url)/api/agent/v1/policy-result"
         $null = Invoke-RestMethod -Method Post -Uri $pu -Headers (Sign-Headers $token 'POST' $pu $pb) -ContentType 'application/json; charset=utf-8' -Body $pb -TimeoutSec 30 -UseBasicParsing
-        (@{ hash = "$($e.hash)"; at = (Get-Date).ToString('o') } | ConvertTo-Json) | Set-Content $pf -Encoding UTF8
+        (@{ hash = "$($e.hash)"; at = (Get-Date).ToString('o'); ok = ($bad -eq 0) } | ConvertTo-Json) | Set-Content $pf -Encoding UTF8
         Log "Device policy $($e.hash): $(($res.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ', ')" } catch { Log "Policy result not sent: $($_.Exception.Message)" }
     }
   }

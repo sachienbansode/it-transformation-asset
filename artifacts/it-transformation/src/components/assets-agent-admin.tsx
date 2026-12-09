@@ -40,6 +40,19 @@ export function AssetsAgentAdmin() {
 
 /** 2.34: agent settings on their own page for Agent Admins (IT Assets › Device Health › Agent settings) */
 export function AgentSettingsPage() { return <div className="space-y-4 max-w-5xl"><div><h1 className="text-2xl font-bold tracking-tight">Agent settings</h1><p className="text-sm text-muted-foreground">How the NIYTRI agent reports and when it raises health items. Super Admin or Agent Admin.</p></div><AgentSettingsCard /></div>; }
+/** 2.40 (ITH-249): what the agent costs on each computer, and what the chosen intervals mean */
+function Footprint({ fp, f }: { fp: any; f: any }) {
+  const chk = Math.max(5, Number(f.checkinMinutes) || 15), pul = Math.max(1, Number(f.pulseMinutes) || 1), sw = Math.max(6, Number(f.softwareHours) || 24);
+  const reports = Math.round(1440 / chk), signals = Math.round(1440 / pul), cpuDay = fp.runCpuSec ? Math.round(reports * Number(fp.runCpuSec) + signals * 0.4) : null;
+  return <div className="rounded-lg border bg-muted/30 p-3 text-xs space-y-1.5" data-testid="agent-footprint">
+    <div className="text-sm font-semibold">Load on each computer</div>
+    <div>Per day: <b>{reports}</b> health reports, <b>{signals}</b> online signals (also bring push notifications and Refresh now), software list every <b>{sw} h</b>.{cpuDay !== null && <> About <b>{cpuDay >= 120 ? `${(cpuDay / 60).toFixed(1)} CPU-minutes` : `${cpuDay} CPU-seconds`}</b> a day ({(cpuDay * 100 / 86400).toFixed(2)}% of one core).</>}</div>
+    {fp.devices ? <div className="text-muted-foreground">Measured on {fp.devices} computer(s): a health report takes {fp.runSec ?? "—"} s and {fp.runCpuSec ?? "—"} CPU-s on average (max {fp.runCpuSecMax ?? "—"}), {fp.runMemMb ?? "—"} MB while it runs; the tray / usage monitor uses {fp.monitorMemMb ?? "—"} MB and {fp.monitorCpuPct ?? "—"}% CPU.</div>
+      : <div className="text-muted-foreground">No measurements yet (devices report their own use from agent 1.2.1).</div>}
+    <div className="text-muted-foreground">Agent 1.6 runs reports at low priority, skips re-applying unchanged device policies, and sends the software list only on schedule. Online is shown when a computer signalled within {Math.max(3, pul * 2 + 1)} minutes. Longer intervals = lighter computers but slower Refresh now / notifications.</div>
+  </div>;
+}
+
 function AgentSettingsCard() {
   const { toast } = useToast();
   const { data, refetch } = useQuery<any>({ queryKey: ["agent-settings"], queryFn: () => apiFetch("/agent-settings") });
@@ -65,6 +78,7 @@ function AgentSettingsCard() {
         <div className="flex items-center gap-3 sm:col-span-2 rounded-lg border p-3"><Switch disabled={!ed} checked={!!f.requireSigned} onCheckedChange={v => setF({ ...f, requireSigned: v })} />
           <div><div className="text-sm font-medium">Require signed requests</div><div className="text-xs text-muted-foreground">Refuse devices that do not sign their reports (agent 1.2.0 and later sign). Switch on once every device runs 1.2.0+.</div></div></div>
       </div>
+      <Footprint fp={data.footprint || {}} f={f} />
       {ed && <div className="flex justify-end gap-2"><Button variant="outline" disabled={!dirty} onClick={() => setF({ ...data.values })}>Undo</Button><Button disabled={!dirty} onClick={save} data-testid="agent-settings-save">Save</Button></div>}
     </CardContent></Card>
   );
