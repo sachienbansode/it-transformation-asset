@@ -41,7 +41,7 @@ export default function AgentInstall() {
         <div>
           <Link href="/asset-agents" className="text-xs text-muted-foreground hover:underline inline-flex items-center gap-1"><ArrowLeft className="w-3 h-3" />Devices &amp; Health</Link>
           <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2"><img src={`${import.meta.env.BASE_URL}niytri-agent.png`} alt="" className="w-7 h-7 rounded-md" />Agent Download</h1>
-          <p className="text-sm text-muted-foreground">Download the NIYTRI agent (shown on computers as “IT Hub Agent”), install it on one computer or many, check it and uninstall it.</p>
+          <p className="text-sm text-muted-foreground">Download the NIYTRI Agent (a small Windows service installed by an MSI — no PowerShell), install it on one computer or many, check it, and remove it from IT Hub.</p>
         </div>
         <div className="flex gap-2 flex-wrap">
           {canEdit ? <>
@@ -68,63 +68,55 @@ export default function AgentInstall() {
         <Steps items={[
           <>Click <b>Download installer</b> above (or NIYTRI Agent › Download &amp; Guide).</>,
           <>Choose <b>Personal</b> (pick the employee, optionally the asset) or <b>Bulk</b>, set how many days it is valid, and create the key.</>,
-          <>Download the zip (or email it to the employee). The zip holds <span className="font-mono text-xs">Install IT Hub Agent.cmd</span>, <span className="font-mono text-xs">install.cmd</span>, the scripts and <span className="font-mono text-xs">installation-key.txt</span>.</>,
+          <>Download the zip (or email it to the employee). The zip holds <span className="font-mono text-xs">NiytriAgent.msi</span>, <span className="font-mono text-xs">Install NIYTRI Agent.cmd</span> and <span className="font-mono text-xs">installation-key.txt</span>. No PowerShell scripts.</>,
         ]} />
       </Section>
 
       <Section id="one" icon={MonitorDown} title="2. Install on one computer">
         <Steps items={[
-          <>Copy the zip to the computer and <b>unzip</b> it (right-click › Extract All). Do not run it from inside the zip.</>,
-          <>Double-click <b>Install IT Hub Agent.cmd</b> and allow the administrator prompt. The employee notice is shown; the agent installs and checks in.</>,
-          <>Or, from an <b>Administrator Command Prompt</b> in the unzipped folder (the key is in installation-key.txt):<Cmd c="install.cmd" /><span className="text-xs text-muted-foreground">or give the key directly:</span><Cmd c="install.cmd ABCD-EFGH-JKLM-NPQR" /></>,
+          <>Copy the zip to the computer and <b>unzip</b> it (right-click › Extract All).</>,
+          <>Double-click <b>Install NIYTRI Agent.cmd</b> and allow the administrator prompt (Windows asks for an administrator — a standard user cannot install it).</>,
+          <>Or, from an <b>Administrator Command Prompt</b> in the unzipped folder (the key is in installation-key.txt):<Cmd c={`msiexec /i NiytriAgent.msi SERVERURL=${url} INSTALLKEY=ABCD-EFGH-JKLM-NPQR /qb`} /></>,
           <>Within a minute the device appears in <Link href="/asset-agents" className="underline">Devices &amp; Health</Link> and the key shows <b>Installed</b>.</>,
         ]} />
+        <p className="text-xs text-muted-foreground">Upgrading a computer that has the older PowerShell agent: just install the MSI — it takes over the same device in IT Hub (no new key needed) and removes the old scheduled tasks.</p>
       </Section>
 
-      <Section id="many" icon={Building2} title="3. Install on many computers (Intune / SCCM / Group Policy)">
-        <div className="text-sm font-semibold">Microsoft Intune (Win32 app)</div>
+      <Section id="many" icon={Building2} title="3. Install on many computers (Intune / SCCM / RMM)">
+        <div className="text-sm font-semibold">Microsoft Intune (line-of-business or Win32 app)</div>
         <Steps items={[
-          <>Download the <b>bulk key</b> installer and unzip it into a folder.</>,
-          <>Package the folder with the Microsoft Win32 Content Prep Tool:<Cmd c="IntuneWinAppUtil.exe -c <folder> -s install.cmd -o <output folder>" /></>,
-          <>Intune › Apps › Windows › Add › Windows app (Win32), upload the .intunewin file and set:
-            <div className="grid grid-cols-1 gap-1.5 text-xs">
-              <div><b>Install command</b><Cmd c="install.cmd" /></div>
-              <div><b>Uninstall command</b><Cmd c="powershell.exe -ExecutionPolicy Bypass -File Uninstall-ITHubAgent.ps1" /></div>
-              <div><b>Install behaviour:</b> System · <b>Detection rule:</b> File exists <span className="font-mono">C:\ProgramData\ITHubAgent\ITHubAgent.ps1</span></div>
-            </div></>,
-          <>Assign it to the device group(s) as <b>Required</b>. Watch progress in Devices &amp; Health and in the key's device count.</>,
+          <>Download the <b>bulk key</b> zip and take <span className="font-mono text-xs">NiytriAgent.msi</span> and the key from it.</>,
+          <>Intune › Apps › Windows › Add › <b>Line-of-business app</b>, upload NiytriAgent.msi and set the command-line arguments:<Cmd c={`SERVERURL=${url} INSTALLKEY=ABCD-EFGH-JKLM-NPQR`} /></>,
+          <>Detection is automatic (MSI product code). Assign to the device group(s) as <b>Required</b>.</>,
         ]} />
-        <div className="text-sm font-semibold pt-1">SCCM, RMM tool or Group Policy start-up script</div>
-        <p className="text-sm">Put the unzipped bulk-key folder on a network share that computers can read, and run as SYSTEM:</p>
-        <Cmd c={"\\\\server\\share\\ITHubAgent\\install.cmd"} />
-        <p className="text-xs text-muted-foreground">The agent updates itself afterwards: IT Hub holds the current version and devices replace their copy after checking its SHA-256 fingerprint. No re-deployment is needed for updates.</p>
+        <div className="text-sm font-semibold pt-1">SCCM, RMM tool or start-up script (run as SYSTEM)</div>
+        <Cmd c={`msiexec /i \\server\share\NiytriAgent.msi SERVERURL=${url} INSTALLKEY=ABCD-EFGH-JKLM-NPQR /qn`} />
+        <p className="text-xs text-muted-foreground">Report and online-signal intervals come from Agent Settings. The installation key is hidden in installer logs.</p>
       </Section>
 
       <Section id="check" icon={CheckCircle2} title="4. Check it works">
         <ul className="text-sm space-y-1.5 list-disc ml-5">
-          <li>IT Hub: the device shows in Devices &amp; Health as <b>Online</b>, with the employee and asset linked.</li>
-          <li>On the computer: Task Scheduler › “IT Hub Agent” and “IT Hub Agent Usage”; the NIYTRI icon sits in the system tray.</li>
-          <li>Run a check-in now (Administrator Command Prompt):<Cmd c={'schtasks /run /tn "IT Hub Agent"'} /></li>
-          <li>Log file: <span className="font-mono text-xs">C:\ProgramData\ITHubAgent\agent.log</span></li>
+          <li>IT Hub: the device shows in Devices &amp; Health as <b>Online</b>, agent version 2.x.</li>
+          <li>On the computer: Services › <b>NIYTRI Agent</b> is Running (Automatic). Status (Administrator Command Prompt):<Cmd c={'"C:\\Program Files\\NIYTRI\\Agent\\niytri-agent.exe" status'} /></li>
+          <li>Log file: <span className="font-mono text-xs">C:\ProgramData\NIYTRI\Agent\agent.log</span></li>
         </ul>
       </Section>
 
-      <Section id="uninstall" icon={Trash2} title="5. Uninstall">
-        <p className="text-sm text-muted-foreground">Removing the agent needs administrator rights on the computer — a standard user is asked for an administrator's password and cannot remove it. IT Hub is told who removed it and when.</p>
+      <Section id="uninstall" icon={Trash2} title="5. Pause, remove and uninstall — from IT Hub">
+        <p className="text-sm text-muted-foreground">The agent is managed from IT Hub. Standard users cannot stop, change or uninstall it, and the Uninstall button is hidden in Windows Apps. Every action needs a reason and is kept in the audit trail.</p>
         <Steps items={[
-          <><b>From Windows:</b> Settings › Apps › Installed apps › <b>IT Hub Agent</b> (publisher NIYTRI Technologies) › Uninstall.</>,
-          <><b>Or from an Administrator Command Prompt / PowerShell:</b><Cmd c="powershell -ExecutionPolicy Bypass -File C:\ProgramData\ITHubAgent\Uninstall-ITHubAgent.ps1" /><span className="text-xs text-muted-foreground">with a reason recorded in IT Hub:</span><Cmd c={'powershell -ExecutionPolicy Bypass -File C:\\ProgramData\\ITHubAgent\\Uninstall-ITHubAgent.ps1 -Reason "Laptop returned"'} /></>,
-          <><b>Many computers:</b> in Intune set the app assignment to <b>Uninstall</b> (it runs the uninstall command above); with SCCM / RMM run the same command as SYSTEM.</>,
-          <>In IT Hub › <Link href="/asset-agents" className="underline">Devices &amp; Health</Link>, open the device and remove (or retire) it so it no longer counts as offline. Disable any unused key in <Link href="/asset-agents/keys" className="underline">Installation keys</Link>.</>,
+          <><b>Pause</b> (Devices &amp; Health › pause button): the agent stops reporting until you <b>Resume</b> it — e.g. a laptop out for repair. Device policies already applied stay.</>,
+          <><b>Remove &amp; uninstall</b> (power button): the agent uninstalls itself at its next online signal and the device is marked Removed (history kept). A computer that is off does it when it next comes online.</>,
+          <><b>Break-glass</b> (administrator on the computer, only if IT Hub cannot be reached):<Cmd c="msiexec /x NiytriAgent.msi REMOVEDBYAGENT=1 /qn" /></>,
+          <>Computers still on the older PowerShell agent: Remove stops them reporting; install the MSI to upgrade them, or remove the old files with <span className="font-mono text-xs">C:\ProgramData\ITHubAgent\Uninstall-ITHubAgent.ps1</span>.</>,
         ]} />
-        <p className="text-xs text-muted-foreground">The uninstaller stops the agent, removes its scheduled tasks, the folder C:\ProgramData\ITHubAgent and the Apps entry.</p>
       </Section>
 
       <Section id="help" icon={LifeBuoy} title="Troubleshooting">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
           {[["“Key refused”", "The key is used, expired or disabled, or a personal key issued for an asset is run on a computer with a different serial number. Create a new key."],
-            ["Nothing appears in Devices & Health", `Check the computer can open ${url} in a browser (proxy / firewall must allow HTTPS to it), then run the check-in command and read agent.log.`],
-            ["Installer closes at once", "Unzip first, then run as administrator. On a locked-down PC use the Administrator Command Prompt method."],
+            ["Nothing appears in Devices & Health", `Check the computer can open ${url} in a browser (proxy / firewall must allow HTTPS to it), then restart the NIYTRI Agent service and read C:\\ProgramData\\NIYTRI\\Agent\\agent.log.`],
+            ["Installer says it needs SERVERURL", "Run Install NIYTRI Agent.cmd from the unzipped folder, or pass SERVERURL= and INSTALLKEY= to msiexec."],
             ["Moved to a new user", "No re-install needed — change the employee / asset link on the device in Devices & Health."]].map(([t, d]) =>
             <div key={t} className="rounded-lg border p-3"><div className="font-semibold">{t}</div><div className="text-xs text-muted-foreground mt-0.5">{d}</div></div>)}
         </div>

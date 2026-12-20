@@ -53,3 +53,4 @@ _imports/
 
 # ITSM attachments stored on the server (STORAGE_DRIVER=local)
 uploads/
+third_party/

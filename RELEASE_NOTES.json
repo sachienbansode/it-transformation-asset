@@ -1,4 +1,10 @@
 {
+ "2.42": [
+  "NIYTRI Agent 2.0 (native): one small Windows service installed by an MSI — no PowerShell, no scripts, no scheduled tasks. Same reporting, device policies, temporary USB windows (switched back on time even offline), IT notifications (shown on the user's screen) and admin-set intervals. Download & Guide now gives the MSI, a double-click installer and Intune / SCCM commands.",
+  "Installing the MSI over the PowerShell agent keeps the same device in IT Hub (no new key) and removes the old scheduled tasks.",
+  "Standard users cannot install, stop, change or uninstall the agent; the Uninstall button is hidden in Windows Apps and a manual uninstall is refused — it is removed from IT Hub (break-glass for administrators documented).",
+  "Agent control from IT Hub (Devices & Health): Pause / Resume reporting, Remove & uninstall (the native agent uninstalls itself at its next online signal; a removed device also uninstalls it), Cancel uninstall. Reason required, shown on the device row, and kept in the audit trail."
+ ],
  "2.41": [
   "Two-step sign-in uses a code by email only. Authenticator apps (Microsoft / Google Authenticator) are switched off: people sign in with their Microsoft 365 account (or IT Hub password) and, when two-step sign-in is on or required, enter a 6-digit code emailed to them.",
   "Anyone who had set up an authenticator app keeps two-step sign-in, now with a code by email; the app secret is removed, the change is in the audit trail and they get a notice in IT Hub.",

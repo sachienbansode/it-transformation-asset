@@ -13,10 +13,10 @@ import { useAuth } from "@/contexts/auth-context";
 import { apiFetch } from "@/lib/api";
 import { fmtDate, fmtDateTime, fmtCell } from "@/lib/date";
 import { cn } from "@/lib/utils";
-import { confirmDialog } from "@/components/confirm-dialog";
+import { confirmDialog, reasonDialog } from "@/components/confirm-dialog";
 import { AssetHealthPanel, HealthBadge, ago, hm } from "@/components/asset-health";
 import { StartChatDialog, ChatThread, ChatStatus } from "@/components/device-chat";
-import { MessageSquare, Activity, AlertTriangle, CheckCircle2, WifiOff, Link2, Search, KeyRound, Download, Copy, Trash2, Server, Laptop, Loader2, RefreshCw, Maximize2, FileDown, ArrowLeft, Power } from "lucide-react";
+import { MessageSquare, Activity, AlertTriangle, CheckCircle2, WifiOff, Link2, Search, KeyRound, Download, Copy, Trash2, Server, Laptop, Loader2, RefreshCw, Maximize2, FileDown, ArrowLeft, Power, Pause, Play } from "lucide-react";
 import { exportElementPdf } from "@/lib/export-pdf";
 import { PdfButton, pdfName } from "@/components/pdf-button";
 import { useBrand } from "@/lib/brand";
@@ -55,11 +55,23 @@ export default function AssetAgents() {
   const list = useMemo(() => { const s = q.trim().toLowerCase(); return agents.filter(a => match(a, tab) && (!kind || a.platform === kind) &&
     (!s || [a.hostname, a.assetTag, a.serialNumber, a.lastUser, a.ownerName, a.ownerEmployeeCode, a.keyUserName, a.keyEmployeeCode, a.model, a.alertText, a.department, a.location, a.keyDepartment].some((v: string) => v?.toLowerCase().includes(s)))); }, [agents, tab, q, kind]);
   const refresh = () => { qc.invalidateQueries({ queryKey: ["asset-agents"] }); qc.invalidateQueries({ queryKey: ["asset-health"] }); };
-  async function remove(a: any) {
-    if (!await confirmDialog(`Remove ${a.hostname} from IT Hub? The agent on the device stops reporting at its next check-in. History is kept.`, { title: "Remove device", confirmText: "Remove" })) return;
-    try { await apiFetch(`/asset-agents/${a.id}`, { method: "PATCH", body: JSON.stringify({ status: "Revoked" }) }); toast({ title: `${a.hostname} removed` }); refresh(); }
-    catch (e: any) { toast({ title: "Could not remove", description: e.message, variant: "destructive" }); }
+  // 2.42 (ITH-256): agent control — pause / resume reporting, remove the device and uninstall the agent (reason kept in the audit trail)
+  async function control(a: any, action: "pause" | "resume" | "uninstall" | "cancel-uninstall") {
+    const native = a.agentKind === "native" || /^[2-9]\./.test(String(a.agentVersion || ""));
+    const text: Record<string, [string, string, string]> = {
+      pause: [`Pause the agent on ${a.hostname}? It stops reporting until you resume it; device policies already applied stay.`, "Pause agent", "Pause"],
+      resume: [`Resume the agent on ${a.hostname}?`, "Resume agent", "Resume"],
+      uninstall: [native ? `Remove ${a.hostname} and uninstall the NIYTRI Agent? It uninstalls itself at its next online signal (within a minute if the computer is on). History is kept.` : `Remove ${a.hostname} from IT Hub? This computer runs the older PowerShell agent, which stops reporting but cannot uninstall itself.`, "Remove & uninstall", "Remove & uninstall"],
+      "cancel-uninstall": [`Cancel the uninstall of ${a.hostname}?`, "Cancel uninstall", "Cancel uninstall"],
+    };
+    const [msg, title, ok] = text[action];
+    let reason = "";
+    if (action === "pause" || action === "uninstall") { const r = await reasonDialog(msg, { title, confirmText: ok, destructive: action === "uninstall", label: "Reason (kept in the audit trail)", minLength: 5 }); if (!r) return; reason = r; }
+    else if (!await confirmDialog(msg, { title, confirmText: ok })) return;
+    try { const r = await apiFetch<any>(`/asset-agents/${a.id}/control`, { method: "POST", headers: { "X-No-Confirm": "1" }, body: JSON.stringify({ action, reason }) }); toast({ title: r.summary?.split(" — ")[0] || "Done" }); refresh(); }
+    catch (e: any) { if (!e?.cancelled) toast({ title: "Not done", description: e.message, variant: "destructive" }); }
   }
+  const remove = (a: any) => control(a, "uninstall");
   function exportCsv() {
     const cols: [string, string][] = [["Employee Code", "empCode"], ["Employee", "empName"], ["Computer", "hostname"], ["Asset Tag", "assetTag"], ["Serial", "serialNumber"], ["Type", "platform"], ["Model", "model"], ["OS", "osName"], ["User", "lastUser"], ["Owner", "ownerName"], ["Health", "healthState"], ["Issues", "alertText"],
       ["CPU %", "cpu"], ["Memory %", "mem"], ["Lowest disk free %", "diskFreePct"], ["Battery health %", "batteryHealthPct"], ["Active minutes (7 days)", "active7d"], ["Last used", "lastActiveAt"], ["Last report", "lastSeenAt"], ["Agent", "agentVersion"]];
@@ -166,14 +178,16 @@ export default function AssetAgents() {
                     <div className="text-xs text-muted-foreground truncate max-w-[220px]">{[a.model, a.osName].filter(Boolean).join(" · ")}</div><div className="text-[11px] text-muted-foreground">{a.lastUser || "—"}</div></td>
                   <td className="py-2.5 pr-3">{a.assetId ? <><div className="font-medium">{a.assetTag}</div><div className="text-xs text-muted-foreground">{a.ownerName || a.assetName}</div></>
                     : <div><span className="text-xs text-amber-700 dark:text-amber-300">Not linked</span><div className="text-[11px] text-muted-foreground max-w-[200px]">{a.matchNote}</div></div>}</td>
-                  <td className="py-2.5 pr-3"><HealthBadge state={a.status === "Revoked" ? "Removed" : a.healthState} />{a.alertText && <div className="text-[11px] text-muted-foreground mt-0.5 max-w-[260px] line-clamp-2" title={a.alertText}>{a.alertText}</div>}
+                  <td className="py-2.5 pr-3"><HealthBadge state={a.status === "Revoked" ? "Removed" : a.healthState} />{a.status !== "Revoked" && a.pausedAt && <span className="ml-1 rounded-full bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 px-2 py-0.5 text-[10px] font-semibold" title={`Paused by ${String(a.pausedBy || "").replace(/ <.*>$/, "")}: ${a.pausedReason || ""}`} data-testid="agent-paused">Paused</span>}{a.status !== "Revoked" && a.uninstallRequestedAt && <span className="ml-1 rounded-full bg-red-50 text-red-700 px-2 py-0.5 text-[10px] font-semibold" title={a.uninstallReason || ""}>Uninstalling</span>}{a.alertText && <div className="text-[11px] text-muted-foreground mt-0.5 max-w-[260px] line-clamp-2" title={a.alertText}>{a.alertText}</div>}
                     {(a.ignoredAlerts > 0 || a.tickets || a.openChats > 0) && <div className="text-[11px] mt-0.5 flex gap-2 flex-wrap">{a.tickets && <span className="text-primary">{a.tickets}</span>}{a.ignoredAlerts > 0 && <span className="text-muted-foreground">{a.ignoredAlerts} ignored</span>}{a.openChats > 0 && <span className="text-amber-700">{a.openChats} chat open</span>}</div>}</td>
                   <td className="py-2.5 pr-3 text-xs whitespace-nowrap">{[a.cpu, a.mem].map(v => v == null ? "—" : `${Math.round(v)}%`).join(" / ")} / <span className={cn(a.diskFreePct != null && a.diskFreePct < 10 && "text-red-600 font-semibold")}>{a.diskFreePct == null ? "—" : `${Math.round(a.diskFreePct)}% free`}</span>{a.batteryHealthPct != null && <> / <span className={cn(a.batteryHealthPct < 60 && "text-amber-600 font-semibold")}>{Math.round(a.batteryHealthPct)}%</span></>}</td>
                   <td className="py-2.5 pr-3 text-xs"><div className="font-medium">{hm(a.active7d)} active</div><div className="text-muted-foreground">last used {a.lastActiveAt ? fmtDateTime(a.lastActiveAt) : a.lastActiveDay ? fmtDate(a.lastActiveDay) : "—"}</div></td>
                   <td className="py-2.5 pr-3 text-xs whitespace-nowrap"><div className="font-medium">{a.lastSeenAt ? fmtDateTime(a.lastSeenAt) : "never"}</div><div className="text-muted-foreground">{ago(a.lastSeenAt)} · v{a.agentVersion || "?"}</div></td>
                   <td className="py-2.5 text-right whitespace-nowrap" onClick={e => e.stopPropagation()}>
                     {canEdit && a.status !== "Revoked" && <Button size="sm" variant="ghost" className="h-8 gap-1" title="Link employee and asset (updates the register)" onClick={() => setLink(a)}><Link2 className="w-4 h-4" />{!a.assetId || a.assetStatus !== "Allocated" ? "Assign" : ""}</Button>}
-                    {canEdit && a.status !== "Revoked" && <Button size="sm" variant="ghost" className="h-8 text-red-600" title="Deactivate device (stops reporting, history kept)" onClick={() => remove(a)}><Power className="w-4 h-4" /></Button>}
+                    {canEdit && a.status !== "Revoked" && <Button size="sm" variant="ghost" className="h-8" title={a.pausedAt ? "Resume the agent" : "Pause the agent (stops reporting, history kept)"} onClick={e => { e.stopPropagation(); control(a, a.pausedAt ? "resume" : "pause"); }} data-testid={`agent-pause-${a.id}`}>{a.pausedAt ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}</Button>}
+                    {canEdit && a.status !== "Revoked" && !a.uninstallRequestedAt && <Button size="sm" variant="ghost" className="h-8 text-red-600" title="Remove the device and uninstall the agent" onClick={e => { e.stopPropagation(); control(a, "uninstall"); }} data-testid={`agent-remove-${a.id}`}><Power className="w-4 h-4" /></Button>}
+                    {canEdit && a.uninstallRequestedAt && !a.uninstalledAt && <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={e => { e.stopPropagation(); control(a, "cancel-uninstall"); }}>Cancel uninstall</Button>}
                     {canEdit && a.status === "Revoked" && <Button size="sm" variant="ghost" className="h-8" onClick={async () => { await apiFetch(`/asset-agents/${a.id}`, { method: "PATCH", body: JSON.stringify({ status: "Active" }) }); refresh(); }}>Re-enable</Button>}
                   </td>
                 </tr>))}

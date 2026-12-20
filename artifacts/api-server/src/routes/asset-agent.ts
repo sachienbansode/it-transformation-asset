@@ -355,7 +355,10 @@ publicAgentRouter.post("/agent/v1/checkin", wrap(async (req, res) => {
     // 2.35: settings from NIYTRI Agent device policies (+ the SOC screen-lock rule when no policy sets it)
     enforce: await (async () => { const comp: any = await import("../lib/compliance").then(m => m.enforcement(ag.platform)).catch(() => ({}));
       return (await import("../lib/agent-policies").then(m => m.policyFor(ag.id, comp.screenLockSecs || null)).catch(e => { console.error("agent policy", e?.message); return null; })) || comp; })(),
-    latestVersion: latest?.version || null, agentSha256: latest?.sha256 || null, serverUrl: agentServerUrl() });
+    latestVersion: latest?.version || null, agentSha256: latest?.sha256 || null, serverUrl: agentServerUrl(),
+    // 2.42 (ITH-256): IT paused this agent, or asked it to uninstall itself (native agent 2.x acts on these)
+    ...(ag.paused_at ? { paused: true } : {}), ...(ag.uninstall_requested_at ? { uninstall: true } : {}) });
+  void db.execute(sql`UPDATE asset_agents SET agent_kind = ${/^[2-9]\./.test(String(req.body?.agentVersion || "")) ? "native" : "powershell"} WHERE id = ${ag.id} AND agent_kind IS DISTINCT FROM ${/^[2-9]\./.test(String(req.body?.agentVersion || "")) ? "native" : "powershell"}`).catch(() => {});
 }));
 
 /** Policy and software checks for one device report (adds health items to `alerts`, stores the compliance result). */
@@ -391,7 +394,19 @@ publicAgentRouter.get("/agent/v1/pulse", wrap(async (req, res) => {
   // 2.40: push notifications waiting for this computer (agent 1.6+ shows them from the tray); only sent when there are any
   const msgs = /^1\.([6-9]|\d{2,})\.|^[2-9]\./.test(String(ag.agent_version || "")) ? rowsOf(await db.execute(sql`UPDATE agent_messages SET delivered_at = now() WHERE id IN (SELECT id FROM agent_messages WHERE agent_id = ${ag.id} AND delivered_at IS NULL AND expires_at > now() ORDER BY id LIMIT 5)
       RETURNING id, title, body, link, severity, expires_at AS "expiresAt"`)) : [];
-  res.json(msgs.length ? { refresh: !!r?.refresh, msgs } : { refresh: !!r?.refresh });
+  const ctl = { ...(ag.paused_at ? { paused: true } : {}), ...(ag.uninstall_requested_at ? { uninstall: true } : {}) };   // 2.42
+  res.json(msgs.length ? { refresh: !!r?.refresh, msgs, ...ctl } : { refresh: !!r?.refresh, ...ctl });
+}));
+
+/** 2.42 (ITH-256): the native agent says it is uninstalling itself (IT asked, or the device was removed) */
+publicAgentRouter.post("/agent/v1/uninstalling", wrap(async (req, res) => {
+  const ag = await agentFromToken(req);
+  if (!ag) return fail(res, 401, "Unknown device token");
+  const why = s(req.body?.reason, 200) || "agent uninstalling";
+  await db.execute(sql`UPDATE asset_agents SET status = 'Revoked', revoked_at = coalesce(revoked_at, now()), revoked_by = coalesce(revoked_by, uninstall_requested_by, 'Device agent'), uninstalled_at = now() WHERE id = ${ag.id}`);
+  await db.execute(sql`UPDATE asset_agent_alerts SET closed_at = now() WHERE agent_id = ${ag.id} AND closed_at IS NULL`);
+  void logAuditSafe(ag.id, "agent_uninstalled", `Device ${ag.hostname}: agent uninstalled itself — ${why}`);
+  res.json({ ok: true });
 }));
 
 /** 2.35: the device reports which policy settings it applied */
@@ -583,7 +598,7 @@ router.get("/asset-agents", requireAuth, wrap(async (_req, res) => {
   const rows = rowsOf(await db.execute(sql`
     SELECT g.id, g.device_id AS "deviceId", g.hostname, g.serial_number AS "serialNumber", g.manufacturer, g.model, g.platform, g.os_name AS "osName", g.os_version AS "osVersion",
            g.agent_version AS "agentVersion", g.last_user AS "lastUser", g.last_ip AS "lastIp", g.health_state AS "healthState", g.enrolled_at AS "enrolledAt", g.last_seen_at AS "lastSeenAt",
-           g.status, ${ONLINE_SQL("g.")} AS online, g.last_pulse_at AS "lastPulseAt", g.compliance_state AS "complianceState", g.match_note AS "matchNote", g.asset_id AS "assetId", s.asset_tag AS "assetTag", s.name AS "assetName", s.owner_name AS "ownerName", s.department, s.location,
+           g.status, ${ONLINE_SQL("g.")} AS online, g.last_pulse_at AS "lastPulseAt", g.paused_at AS "pausedAt", g.paused_by AS "pausedBy", g.paused_reason AS "pausedReason", g.uninstall_requested_at AS "uninstallRequestedAt", g.uninstall_reason AS "uninstallReason", g.uninstalled_at AS "uninstalledAt", g.agent_kind AS "agentKind", g.compliance_state AS "complianceState", g.match_note AS "matchNote", g.asset_id AS "assetId", s.asset_tag AS "assetTag", s.name AS "assetName", s.owner_name AS "ownerName", s.department, s.location,
            g.latest->'cpu'->>'pct' AS cpu, g.latest->'mem'->>'usedPct' AS mem, g.latest->>'uptimeHours' AS "uptimeHours",
            (SELECT min((d->>'freePct')::numeric) FROM jsonb_array_elements(coalesce(g.latest->'disks','[]'::jsonb)) d WHERE coalesce((d->>'sizeGb')::numeric, 0) >= 1) AS "diskFreePct",
            CASE WHEN (g.latest->'battery'->>'healthPct')::numeric > 0 AND (g.latest->'battery'->>'healthPct')::numeric <= 150 THEN g.latest->'battery'->>'healthPct' END AS "batteryHealthPct",
@@ -755,6 +770,43 @@ router.get("/asset-agents/employee/:userId", requireAuth, wrap(async (req, res) 
   res.json({ employee: u, devices, assets, usage: sup ? usage : [], apps: sup ? apps : [], usageHidden: !sup, alerts, tracking: ({ usage: "Usage only", detailed: "Detailed", excluded: "Excluded" } as any)[tr?.level] || "Standard" });
 }));
 
+/** 2.42 (ITH-256): control an agent from IT Hub — pause / resume collection, remove the device and uninstall the agent
+ *  (native agent uninstalls itself at its next online signal; PowerShell agents just stop reporting). Reason required; audited. */
+router.post("/asset-agents/:id/control", requireAuth, wrap(async (req, res) => {
+  if (!await canManage(req)) return fail(res, 403, "You need edit access (IT Asset Admin, Agent Admin or Super Admin)");
+  const id = Number(req.params.id); const action = String(req.body?.action || ""); const reason = String(req.body?.reason || "").trim().slice(0, 500);
+  const [ag] = rowsOf(await db.execute(sql`SELECT * FROM asset_agents WHERE id = ${id}`)); if (!ag) return fail(res, 404, "Device not found");
+  if (!["pause", "resume", "uninstall", "cancel-uninstall"].includes(action)) return fail(res, 400, "Action: pause, resume, uninstall or cancel-uninstall");
+  if (["pause", "uninstall"].includes(action) && reason.length < 5) return fail(res, 400, "Give the reason (at least 5 characters) — it is kept in the audit trail");
+  if (ag.status === "Revoked" && action !== "cancel-uninstall") return fail(res, 400, "This device is already removed");
+  const by = await getPerformedBy((req.session as any)?.userId).catch(() => "IT");
+  const native = ag.agent_kind === "native" || /^[2-9]\./.test(String(ag.agent_version || ""));
+  let summary = "";
+  if (action === "pause") {
+    if (ag.paused_at) return fail(res, 400, "Already paused");
+    await db.execute(sql`UPDATE asset_agents SET paused_at = now(), paused_by = ${by}, paused_reason = ${reason}, refresh_requested_at = now(), refresh_requested_by = ${by} WHERE id = ${id}`);
+    summary = `Agent on ${ag.hostname} paused — stops reporting until resumed (device policies already applied stay). ${reason}`;
+  } else if (action === "resume") {
+    if (!ag.paused_at) return fail(res, 400, "Not paused");
+    await db.execute(sql`UPDATE asset_agents SET paused_at = NULL, paused_by = NULL, paused_reason = NULL, refresh_requested_at = now(), refresh_requested_by = ${by} WHERE id = ${id}`);
+    summary = `Agent on ${ag.hostname} resumed${reason ? ` — ${reason}` : ""}`;
+  } else if (action === "uninstall") {
+    if (ag.uninstall_requested_at) return fail(res, 400, "Uninstall already requested");
+    await db.execute(sql`UPDATE asset_agents SET uninstall_requested_at = now(), uninstall_requested_by = ${by}, uninstall_reason = ${reason}, refresh_requested_at = now() WHERE id = ${id}`);
+    if (!native) {   // the PowerShell agent cannot uninstall itself: remove the device so it stops reporting
+      await db.execute(sql`UPDATE asset_agents SET status = 'Revoked', revoked_at = now(), revoked_by = ${by} WHERE id = ${id}`);
+      await db.execute(sql`UPDATE asset_agent_alerts SET closed_at = now() WHERE agent_id = ${id} AND closed_at IS NULL`);
+    }
+    summary = native ? `Uninstall requested for the agent on ${ag.hostname} — it removes itself at its next online signal. ${reason}` : `Device ${ag.hostname} removed (PowerShell agent stops reporting; remove its files with the MSI or Uninstall-ITHubAgent.ps1). ${reason}`;
+  } else {
+    if (!ag.uninstall_requested_at || ag.uninstalled_at) return fail(res, 400, ag.uninstalled_at ? "The agent has already uninstalled itself" : "No uninstall request");
+    await db.execute(sql`UPDATE asset_agents SET uninstall_requested_at = NULL, uninstall_requested_by = NULL, uninstall_reason = NULL, status = 'Active', revoked_at = NULL, revoked_by = NULL WHERE id = ${id}`);
+    summary = `Uninstall request for ${ag.hostname} cancelled${reason ? ` — ${reason}` : ""}`;
+  }
+  await logAudit({ entityType: "asset_agent", entityId: id, action: `agent_${action.replace("-", "_")}`, performedBy: by, summary }).catch(() => {});
+  res.json({ ok: true, native, summary });
+}));
+
 router.patch("/asset-agents/:id", requireAuth, wrap(async (req, res) => {
   if (!await canManage(req)) return fail(res, 403, "You need edit access to the Asset Registry");
   const id = Number(req.params.id);
@@ -910,8 +962,10 @@ router.post("/asset-agent-codes/:id/share", requireAuth, wrap(async (req, res) =
 }));
 
 /* ── agent files on this server (always the current release) ─────────────── */
-const PKG = ["ITHubAgent.ps1", "Install-ITHubAgent.ps1", "Uninstall-ITHubAgent.ps1", "install.cmd", "README.txt", "niytri.ico", "tray.ico"];
-const isBin = (f: string) => /\.ico$/i.test(f);
+/** 2.42: the native agent MSI, when it is on this server (artifacts/api-server/agent/NiytriAgent.msi) */
+export function nativeMsi() { const d = agentDir(); return !!d && fs.existsSync(path.join(d, "NiytriAgent.msi")); }
+const PKG = ["NiytriAgent.msi", "ITHubAgent.ps1", "Install-ITHubAgent.ps1", "Uninstall-ITHubAgent.ps1", "install.cmd", "README.txt", "niytri.ico", "tray.ico"];
+const isBin = (f: string) => /\.(ico|msi)$/i.test(f);
 const ICON32 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAACxUlEQVR42s2XO2gVQRSGvzO7e58xkItvDFgImkKJRlBErdJqra1iJWonFiKCIGIZsbSN9rbpoqLgI2CRYFJEFB8JJJDkPnd2jsVukuvj5ubG3CQHDjPsHOb/58yZnX8ADLEVgPvAOGABB+g6uUvmHE8wCgnmIjY9wOg6Ajbz0QRzaeUTyUBtnVf+r0zUkv4EUPCAO8B5IAQCQGifCeAlWNsBFeAz0F0XsBGmSftFkrQ0BDYSe705jb1ZbKO4eiJSx2ZTzF9p5U6hd6dP7+4Aa2Oevi+8+FJjYjZaillsT+wJ6NnhE1ol8IWRHyEjU3ZpfE0ELvZkuNnfCaUoHsgYhscqnH06+1fslSNZLp/ugHkL23weDs0xMrWwIgHTLEXFULElx1xJKVWUhdmIM/tTnDuQxil4dTMsJLEz5bgths13tykBI+CbZfcMqMLdU3n8pN8o1qziTJlWi8YTKFeVY90pLhzK4BR8s/bT2zIBI3EWolC5fSpP1hes0/YTcBpX9tBkjemSwznl4C6fS4czWMdGEABJCa+/hTz+UCbIGGpV5dbJPF0ZgwAi7d4Chc608Ohdidn5CHWwr+BxvS+LJvXRdgJZXyiGysDbEumsUC0rN47nyAdC2WrLt0nLRRglGAPvynydiRADXds8rvXlmKtuAAHV+PKYqTgevC6SSgthxXH1aJaTewO0prRyKs1aq9c38ORjhU8/LcYIO3KG/v0pQquYFqrxPwgIFavce1XEC4TINb1615eAdXGqn41VeP+1RjYtRO0g4BSsW/b6VYrE3+6+LCICkWscu2YC+UDwc4ZCNm47guX9jVz8a34+UWV4skZHl0cuI3Tm4th80LwWGiqiPwXJosgYnba8+R7+JUYOdHmc7k79JlxWI0i2hCTTVkTpagVpK6J0U2W5AQYTYLuBmbcJ5uCmP822xON0U5/nvwBN0srVTb80AwAAAABJRU5ErkJggg==";
 function agentDir() {
   for (const d of [path.resolve(process.cwd(), "agent"), path.resolve(process.cwd(), "artifacts/api-server/agent"), path.resolve(process.cwd(), "../api-server/agent"), "/opt/it-hub/artifacts/api-server/agent", ...(process.env.AGENT_DIR ? [process.env.AGENT_DIR] : [])]) if (fs.existsSync(path.join(d, "ITHubAgent.ps1"))) return d;
@@ -936,6 +990,28 @@ function agentServerUrl() { const u = String(process.env.AGENT_SERVER_URL || pro
 /** Zip: agent files + the key + a double-click installer that asks for admin rights. */
 async function sendPackage(req: Request, res: Response, c: any, code: string) {
   const { ZipStream } = await import("../lib/zip");
+  // 2.42 (ITH-255): native agent — MSI + a double-click installer that runs msiexec (Windows asks for admin rights); no PowerShell
+  if (nativeMsi()) {
+    const who = c.kind === "user" ? String(c.user_name || "user").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") : String(c.label || "bulk").replace(/[^A-Za-z0-9]+/g, "-");
+    const folder = `NIYTRI-Agent-${who}`; const key = code.match(/.{4}/g)!.join("-");
+    const base = (process.env.APP_URL || `${req.protocol}://${req.get("host")}`).replace(/\/$/, "");
+    res.setHeader("Content-Type", "application/zip"); res.setHeader("Content-Disposition", `attachment; filename="${folder}.zip"`); res.setHeader("Cache-Control", "no-store");
+    const zip = new ZipStream(res);
+    await zip.add(`${folder}/NiytriAgent.msi`, fileBuf("NiytriAgent.msi"));
+    await zip.add(`${folder}/installation-key.txt`, Buffer.from(key + "\r\n", "utf8"));
+    await zip.add(`${folder}/Install NIYTRI Agent.cmd`, Buffer.from([
+      "@echo off",
+      "REM Double-click to install the NIYTRI Agent (Windows asks for administrator rights). Log: %TEMP%\\niytri-agent-install.log",
+      `msiexec.exe /i "%~dp0NiytriAgent.msi" SERVERURL=${base} INSTALLKEY=${key} /qb /l*v "%TEMP%\\niytri-agent-install.log"`,
+      "if %errorlevel% equ 0 (echo NIYTRI Agent installed.) else (echo Installation failed with code %errorlevel% - see %TEMP%\\niytri-agent-install.log)",
+      "pause"].join("\r\n") + "\r\n", "utf8"));
+    await zip.add(`${folder}/README.txt`, Buffer.from([
+      "NIYTRI Agent (Windows service) - silent install for Intune / SCCM / RMM, run as SYSTEM or administrator:",
+      `  msiexec /i NiytriAgent.msi SERVERURL=${base} INSTALLKEY=${key} /qn`,
+      "Detection: product NIYTRI Agent, or service NIYTRIAgent. Uninstall is done from IT Hub (Devices > Remove & uninstall);",
+      "standard users cannot uninstall or stop it. Upgrading over the PowerShell agent keeps the same device in IT Hub."].join("\r\n") + "\r\n", "utf8"));
+    await zip.finish(); return void res.end();
+  }
   const who = c.kind === "user" ? String(c.user_name || "user").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") : String(c.label || "bulk").replace(/[^A-Za-z0-9]+/g, "-");
   const folder = `ITHubAgent-${who}`;
   res.setHeader("Content-Type", "application/zip"); res.setHeader("Content-Disposition", `attachment; filename="${folder}.zip"`); res.setHeader("Cache-Control", "no-store");

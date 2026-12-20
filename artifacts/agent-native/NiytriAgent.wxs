@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- NIYTRI Agent — per-machine MSI. Silent install:
+     msiexec /i NiytriAgent.msi SERVERURL=https://ithub.example.com INSTALLKEY=XXXX-XXXX-XXXX-XXXX /qn
+     Uninstall is done from IT Hub (Remove & uninstall). Standard users cannot uninstall or stop the service. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="NIYTRI Agent" Language="1033" Version="$(var.Version)" Manufacturer="NIYTRI Technologies Private Limited" UpgradeCode="6E1B9C3A-4F2D-4C8E-9A51-2B7D0E9F4A10">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" InstallPrivileges="elevated" Description="NIYTRI Agent — IT Hub device agent" Manufacturer="NIYTRI Technologies Private Limited"/>
+    <MajorUpgrade DowngradeErrorMessage="A newer NIYTRI Agent is already installed."/>
+    <Media Id="1" Cabinet="agent.cab" EmbedCab="yes"/>
+    <Icon Id="niytri.ico" SourceFile="niytri.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="niytri.ico"/>
+    <Property Id="ARPNOREMOVE" Value="1"/>
+    <Property Id="ARPNOMODIFY" Value="1"/>
+    <Property Id="ARPNOREPAIR" Value="1"/>
+    <Property Id="ARPCONTACT" Value="Your IT team (IT Hub)"/>
+    <Property Id="MsiHiddenProperties" Value="INSTALLKEY"/>
+    <Property Id="SERVERURL" Secure="yes"/>
+    <Property Id="INSTALLKEY" Secure="yes" Hidden="yes"/>
+    <Condition Message="The NIYTRI Agent is managed by IT. Remove it from IT Hub (NIYTRI Agent &gt; Devices &gt; Remove &amp; uninstall).">NOT (Installed AND REMOVE="ALL" AND NOT REMOVEDBYAGENT AND NOT UPGRADINGPRODUCTCODE)</Condition>
+    <Condition Message="Install the NIYTRI Agent with SERVERURL=https://... (your IT Hub address) and INSTALLKEY=... (from IT Hub).">Installed OR SERVERURL OR UPGRADINGPRODUCTCODE OR WIX_UPGRADE_DETECTED</Condition>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="NIYTRIDIR" Name="NIYTRI">
+          <Directory Id="INSTALLDIR" Name="Agent">
+            <Component Id="AgentExe" Guid="7A2C4E1F-3B5D-4F6A-8C9E-1D2F3A4B5C61" Win64="yes">
+              <File Id="AgentExeFile" Name="niytri-agent.exe" Source="niytri-agent.exe" KeyPath="yes"/>
+              <File Id="AgentIco" Name="niytri.ico" Source="niytri.ico"/>
+              <ServiceInstall Id="AgentSvc" Name="NIYTRIAgent" DisplayName="NIYTRI Agent" Description="IT Hub device agent by NIYTRI: device health, device policies and IT notifications. Managed by your IT team." Type="ownProcess" Start="auto" ErrorControl="normal" Account="LocalSystem" Vital="yes"/>
+              <ServiceControl Id="AgentSvcCtl" Name="NIYTRIAgent" Start="install" Stop="both" Remove="uninstall" Wait="yes"/>
+              <RegistryValue Root="HKLM" Key="SOFTWARE\NIYTRI\Agent" Name="ProductCode" Type="string" Value="[ProductCode]"/>
+              <RegistryValue Root="HKLM" Key="SOFTWARE\NIYTRI\Agent" Name="Version" Type="string" Value="$(var.Version)"/>
+              <!-- empty on an upgrade without these properties: the agent keeps its saved address and identity -->
+              <RegistryValue Root="HKLM" Key="SOFTWARE\NIYTRI\Agent" Name="ServerUrl" Type="string" Value="[SERVERURL]"/>
+              <RegistryValue Root="HKLM" Key="SOFTWARE\NIYTRI\Agent" Name="InstallKey" Type="string" Value="[INSTALLKEY]"/>
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Title="NIYTRI Agent" Level="1">
+      <ComponentRef Id="AgentExe"/>
+    </Feature>
+  </Product>
+</Wix>
