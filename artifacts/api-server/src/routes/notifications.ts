@@ -64,7 +64,7 @@ export function seedNotifications() {
 }
 
 router.get("/notifications", requireAuth, async (req, res): Promise<void> => {
-  const userId = (req as any).user?.id;
+  const userId = req.session.userId!;   // 2.41 (ITH-253): was req.user (never set) — personal notifications did not show
   const items = await db
     .select()
     .from(notificationsTable)
@@ -78,12 +78,12 @@ router.get("/notifications", requireAuth, async (req, res): Promise<void> => {
 
 router.patch("/notifications/:id/read", requireAuth, async (req, res): Promise<void> => {
   const id = parseInt(req.params.id, 10);
-  await db.update(notificationsTable).set({ read: true }).where(eq(notificationsTable.id, id));
+  await db.update(notificationsTable).set({ read: true }).where(and(eq(notificationsTable.id, id), or(isNull(notificationsTable.userId), eq(notificationsTable.userId, req.session.userId!))));   // own only
   res.json({ ok: true });
 });
 
 router.post("/notifications/read-all", requireAuth, async (req, res): Promise<void> => {
-  const userId = (req as any).user?.id;
+  const userId = req.session.userId!;   // 2.41 (ITH-253): was req.user (never set) — personal notifications did not show
   const all = await db.select().from(notificationsTable).where(
     or(isNull(notificationsTable.userId), eq(notificationsTable.userId, userId))
   );
@@ -97,7 +97,7 @@ router.post("/notifications/read-all", requireAuth, async (req, res): Promise<vo
 
 router.delete("/notifications/:id", requireAuth, async (req, res): Promise<void> => {
   const id = parseInt(req.params.id, 10);
-  await db.delete(notificationsTable).where(eq(notificationsTable.id, id));
+  await db.delete(notificationsTable).where(and(eq(notificationsTable.id, id), eq(notificationsTable.userId, req.session.userId!)));   // own personal ones only
   res.json({ ok: true });
 });
 

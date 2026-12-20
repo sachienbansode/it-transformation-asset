@@ -2163,7 +2163,7 @@ function MfaRoles({ value, onChange }: { value: string[]; onChange: (v: string[]
   return (
     <div className="py-3 space-y-2" data-testid="mfa-roles">
       <div><div className="text-sm font-medium">Require MFA for these roles</div>
-        <div className="text-xs text-muted-foreground">Anyone with a ticked role must use two-step sign-in (their authenticator app, or a code by email). Recommended: Super Admin and every admin role.</div></div>
+        <div className="text-xs text-muted-foreground">Anyone with a ticked role must use two-step sign-in (a code by email; authenticator apps are not used). Recommended: Super Admin and every admin role.</div></div>
       <div className="flex flex-wrap gap-1.5">
         {opts.map(o => <button key={o.id} type="button" onClick={() => toggle(o.id)} className={sel.has(o.id) ? "rounded-full border border-primary bg-primary/10 text-primary px-3 py-1 text-xs font-medium" : "rounded-full border px-3 py-1 text-xs text-muted-foreground hover:bg-muted"}>{sel.has(o.id) ? "✓ " : ""}{o.name}</button>)}
       </div>

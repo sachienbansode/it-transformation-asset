@@ -16,7 +16,7 @@ export const usersTable = pgTable("users", {
   mobile: text("mobile"),
   mfaEnabled: boolean("mfa_enabled").notNull().default(false),
   mfaSecret: text("mfa_secret"),
-  mfaMethod: text("mfa_method").notNull().default("totp"),       // totp (authenticator app) | email (code by email)
+  mfaMethod: text("mfa_method").notNull().default("email"),      // email (code by email); 2.41: authenticator app (totp) no longer used
   mustChangePassword: boolean("must_change_password").notNull().default(false),   // r94: temporary password → change at next sign-in
   passwordChangedAt: timestamp("password_changed_at", { withTimezone: true }),
   passwordHistory: jsonb("password_history").$type<string[]>().notNull().default([]),   // r99: hashes of the last N passwords (policy)

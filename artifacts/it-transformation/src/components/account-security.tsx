@@ -13,7 +13,7 @@ import { fmtDateTime } from "@/lib/date";
 import { cn } from "@/lib/utils";
 import { KeyRound, ShieldCheck, Smartphone, Mail, Loader2, Check, X, LogOut } from "lucide-react";
 
-/* r94 (ITH-146/147) — change own password; two-step sign-in with an authenticator app or a code by email. */
+/* r94 (ITH-146/147) — change own password; two-step sign-in with a code by email (2.41, ITH-252: authenticator apps are not used). */
 const H = { "X-No-Confirm": "1" };
 type Policy = { minLength: number; upper: boolean; lower: boolean; number: boolean; symbol: boolean; notEmailName: boolean; expiryDays: number; history: number };
 /** r99: the live checklist follows Admin › Settings › Password policy */
@@ -66,35 +66,27 @@ function MfaSection({ profile }: { profile: any }) {
   const [qr, setQr] = useState<{ qrCode: string; secret: string } | null>(null); const [code, setCode] = useState(""); const [busy, setBusy] = useState(false); const [sentTo, setSentTo] = useState("");
   const done = async (title: string) => { toast({ title }); setMode(null); setQr(null); setCode(""); setSentTo(""); await qc.invalidateQueries({ queryKey: ["profile"] }); await refresh(); };
   const run = async (fn: () => Promise<any>) => { setBusy(true); try { await fn(); } catch (x: any) { toast({ title: "Not done", description: x.message, variant: "destructive" }); } finally { setBusy(false); } };
-  const startTotp = () => run(async () => { setQr(await apiFetch<any>("/auth/mfa/setup")); setMode("totp"); });
   const startEmail = (purpose: "enable" | "disable") => run(async () => { const r = await apiFetch<any>("/auth/mfa/email/start", { method: "POST", headers: H, body: JSON.stringify({ purpose }) }); setSentTo(r.to); setMode(purpose === "enable" ? "email" : "disable"); });
   const confirm = () => run(async () => {
-    if (mode === "totp") { await apiFetch("/auth/mfa/enable", { method: "POST", headers: H, body: JSON.stringify({ token: code }) }); await done("Two-step sign-in is on (authenticator app)"); }
-    else if (mode === "email") { await apiFetch("/auth/mfa/email/enable", { method: "POST", headers: H, body: JSON.stringify({ token: code }) }); await done("Two-step sign-in is on (code by email)"); }
+    if (mode === "email") { await apiFetch("/auth/mfa/email/enable", { method: "POST", headers: H, body: JSON.stringify({ token: code }) }); await done("Two-step sign-in is on (code by email)"); }
     else if (mode === "disable") { await apiFetch("/auth/mfa/disable", { method: "POST", headers: H, body: JSON.stringify({ token: code }) }); await done("Two-step sign-in is off"); }
   });
-  const on = !!profile?.mfaEnabled; const method = profile?.mfaMethod === "email" ? "email" : "totp";
+  const on = !!profile?.mfaEnabled; const method = "email";
   return (
     <div className="space-y-3" data-testid="mfa-section">
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold border", on ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10" : "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/10")}>
-          <ShieldCheck className="w-3.5 h-3.5" />{on ? `On — ${method === "email" ? "code by email" : "authenticator app"}` : "Off"}</span>
+          <ShieldCheck className="w-3.5 h-3.5" />{on ? "On — code by email" : "Off"}</span>
         {profile?.mfaRequired && <span className="text-xs text-muted-foreground">Required by your organisation{!on ? " — a code is emailed at each sign-in until you choose a method" : ""}</span>}
       </div>
       {!mode && <div className="flex flex-wrap gap-2">
-        {!(on && method === "totp") && <Button variant="outline" size="sm" className="gap-1.5" disabled={busy} onClick={startTotp} data-testid="mfa-totp"><Smartphone className="w-4 h-4" />{on ? "Switch to authenticator app" : "Use an authenticator app"}</Button>}
-        {!(on && method === "email") && <Button variant="outline" size="sm" className="gap-1.5" disabled={busy || !profile?.emailReady} title={profile?.emailReady ? "" : "Email delivery is not set up yet"} onClick={() => startEmail("enable")} data-testid="mfa-email"><Mail className="w-4 h-4" />{on ? "Switch to code by email" : "Use a code by email"}</Button>}
-        {on && !profile?.mfaRequired && <Button variant="ghost" size="sm" className="text-red-600" disabled={busy} onClick={() => method === "email" ? startEmail("disable") : setMode("disable")} data-testid="mfa-off">Turn off</Button>}
+        {!on && <Button variant="outline" size="sm" className="gap-1.5" disabled={busy || !profile?.emailReady} title={profile?.emailReady ? "" : "Email delivery is not set up yet"} onClick={() => startEmail("enable")} data-testid="mfa-email"><Mail className="w-4 h-4" />Turn on — code by email</Button>}
+        {on && !profile?.mfaRequired && <Button variant="ghost" size="sm" className="text-red-600" disabled={busy} onClick={() => startEmail("disable")} data-testid="mfa-off">Turn off</Button>}
+        <span className="text-[11px] text-muted-foreground self-center">A 6-digit code is emailed at each sign-in. Authenticator apps are not used.</span>
         {!profile?.emailReady && <span className="text-[11px] text-muted-foreground self-center">Code by email needs email delivery (Admin › Email, alerts &amp; archive).</span>}
       </div>}
       {mode && <div className="rounded-lg border p-3 space-y-3 max-w-md">
-        {mode === "totp" && qr && <>
-          <p className="text-sm">Scan with Microsoft Authenticator, Google Authenticator or similar, then enter the 6-digit code it shows.</p>
-          <img src={qr.qrCode} alt="QR code" className="w-40 h-40 border rounded bg-white" />
-          <p className="text-[11px] text-muted-foreground break-all">Cannot scan? Key: <span className="font-mono">{qr.secret}</span></p>
-        </>}
         {(mode === "email" || (mode === "disable" && method === "email")) && <p className="text-sm">We emailed a 6-digit code to <b>{sentTo}</b>. It is valid for 10 minutes.</p>}
-        {mode === "disable" && method === "totp" && <p className="text-sm">Enter the code from your authenticator app to turn two-step sign-in off.</p>}
         <div className="flex gap-2 items-end">
           <div className="space-y-1"><Label>6-digit code</Label><Input value={code} onChange={e => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" className="w-36 text-center font-mono tracking-[0.3em]" data-testid="mfa-code" /></div>
           <Button disabled={code.length !== 6 || busy} onClick={confirm} data-testid="mfa-confirm">{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : "Confirm"}</Button>

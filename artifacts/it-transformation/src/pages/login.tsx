@@ -32,7 +32,7 @@ export default function Login() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [mfaToken, setMfaToken] = useState("");
-  const [mfaInfo, setMfaInfo] = useState<{ method: "totp" | "email"; to?: string }>({ method: "totp" });
+  const [mfaInfo, setMfaInfo] = useState<{ method: "totp" | "email"; to?: string }>({ method: "email" });
   async function resendCode() {
     try { const r = await apiFetch<any>("/auth/login/mfa/resend", { method: "POST", headers: { "X-No-Confirm": "1" } }); toast({ title: "New code sent", description: `Check ${r.to}` }); }
     catch (err: any) { toast({ title: "Could not send a new code", description: err.message, variant: "destructive" }); }
@@ -102,7 +102,7 @@ export default function Login() {
     try {
       const res = await login(email, password);
       if (res.requiresMfa) {
-        setStep("mfa"); setMfaInfo({ method: res.method || "totp", to: res.to });
+        setStep("mfa"); setMfaInfo({ method: res.method || "email", to: res.to });
         toast({ title: "Two-step sign-in", description: res.method === "email" ? `We emailed a 6-digit code to ${res.to}` : "Enter the 6-digit code from your authenticator app." });
       }
     } catch (err: any) {

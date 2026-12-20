@@ -238,9 +238,9 @@ router.post("/auth/login", async (req, res): Promise<void> => {
     if (pol.expiryDays > 0 && !user.mustChangePassword && since && Date.now() - +new Date(since) > pol.expiryDays * 86400_000) {
       await db.update(usersTable).set({ mustChangePassword: true }).where(eq(usersTable.id, user.id)); (user as any).mustChangePassword = true;
     } }
-  // Second step: authenticator app, or a code by email (chosen by the user, or forced by Admin › Settings › MFA required)
-  const useTotp = user.mfaEnabled && user.mfaMethod !== "email" && !!user.mfaSecret;
-  const useEmail = !useTotp && ((user.mfaEnabled && user.mfaMethod === "email") || await mfaRequiredFor(user.userType, user));
+  // Second step: a code by email only (2.41, ITH-252: authenticator apps are not used) — when the person turned it on, or Admin › Settings › MFA required
+  const useTotp = false;
+  const useEmail = !!user.mfaEnabled || await mfaRequiredFor(user.userType, user);
   if (useTotp) {
     req.session.pendingMfaUserId = user.id; req.session.pendingMfaMethod = "totp";
     await new Promise<void>((resolve, reject) => req.session.save(err => err ? reject(err) : resolve()));
@@ -411,35 +411,13 @@ router.post("/auth/register", async (req, res): Promise<void> => {
 
 // ─── MFA SETUP ───────────────────────────────────────────────
 
-// GET /auth/mfa/setup — generate TOTP secret + QR code
-router.get("/auth/mfa/setup", requireAuth, async (req, res): Promise<void> => {
-  const [user] = await db.select({ email: usersTable.email, name: usersTable.name }).from(usersTable).where(eq(usersTable.id, req.session.userId!));
-  const secret = speakeasy.generateSecret({
-    name: `${(await getBrand()).appName} (${user.email})`,
-    length: 32,
-  });
-  // Store secret temporarily in session
-  (req.session as any).mfaSetupSecret = secret.base32;
-  const otpauthUrl = secret.otpauth_url!;
-  const qrDataUrl = await QRCode.toDataURL(otpauthUrl);
-  res.json({ secret: secret.base32, qrCode: qrDataUrl });
-});
+// 2.41 (ITH-252): authenticator apps (Microsoft / Google Authenticator) are switched off — sign in with Microsoft, and the second step is a code by email
+const NO_APP = "Authenticator apps are not used. Two-step sign-in uses a code sent to your email.";
+// GET /auth/mfa/setup — (was) generate TOTP secret + QR code
+router.get("/auth/mfa/setup", requireAuth, async (_req, res): Promise<void> => { res.status(410).json({ error: NO_APP }); });
 
-// POST /auth/mfa/enable — verify and enable MFA
-router.post("/auth/mfa/enable", requireAuth, async (req, res): Promise<void> => {
-  const secret = (req.session as any).mfaSetupSecret;
-  if (!secret) { res.status(400).json({ error: "No MFA setup in progress" }); return; }
-  const body = z.object({ token: z.string().min(6).max(6) }).safeParse(req.body);
-  if (!body.success) { res.status(400).json({ error: "Invalid token" }); return; }
-
-  const valid = speakeasy.totp.verify({ secret, encoding: "base32", token: body.data.token, window: 2 });
-  if (!valid) { res.status(401).json({ error: "Invalid code. Try again." }); return; }
-
-  await db.update(usersTable).set({ mfaEnabled: true, mfaSecret: secret, mfaMethod: "totp" }).where(eq(usersTable.id, req.session.userId!));
-  await db.execute(sql`INSERT INTO audit_logs (entity_type, entity_id, action, performed_by, summary) SELECT 'User', id, 'MFA_ENABLED', email, 'Two-step sign-in turned on (authenticator app)' FROM users WHERE id = ${req.session.userId!}`).catch(() => {});
-  delete (req.session as any).mfaSetupSecret;
-  res.json({ ok: true, message: "MFA enabled successfully" });
-});
+// POST /auth/mfa/enable — (was) verify and enable the authenticator app
+router.post("/auth/mfa/enable", requireAuth, async (_req, res): Promise<void> => { res.status(410).json({ error: NO_APP }); });
 
 // POST /auth/mfa/disable
 router.post("/auth/mfa/disable", requireAuth, async (req, res): Promise<void> => {
@@ -448,17 +426,14 @@ router.post("/auth/mfa/disable", requireAuth, async (req, res): Promise<void> =>
 
   const [user] = await db.select({ id: usersTable.id, role: usersTable.role, mfaSecret: usersTable.mfaSecret, mfaMethod: usersTable.mfaMethod, mfaEnabled: usersTable.mfaEnabled, userType: usersTable.userType }).from(usersTable).where(eq(usersTable.id, req.session.userId!));
   if (!user?.mfaEnabled) { res.status(400).json({ error: "MFA not enabled" }); return; }
-  if (await mfaRequiredFor(user.userType, user)) { res.status(400).json({ error: "Two-step sign-in is required by your organisation — you can switch the method, but not turn it off" }); return; }
-  if (user.mfaMethod === "email") {
+  if (await mfaRequiredFor(user.userType, user)) { res.status(400).json({ error: "Two-step sign-in is required by your organisation — it cannot be turned off" }); return; }
+  { // 2.41 (ITH-252): always a code by email
     const err = checkEmailCode(req, req.session.userId!, "disable", body.data.token);
     await new Promise<void>(r => req.session.save(() => r()));
     if (err) { res.status(401).json({ error: err }); return; }
-  } else {
-    const valid = speakeasy.totp.verify({ secret: user.mfaSecret || "", encoding: "base32", token: body.data.token, window: 2 });
-    if (!valid) { res.status(401).json({ error: "Invalid code" }); return; }
   }
 
-  await db.update(usersTable).set({ mfaEnabled: false, mfaSecret: null, mfaMethod: "totp" }).where(eq(usersTable.id, req.session.userId!));
+  await db.update(usersTable).set({ mfaEnabled: false, mfaSecret: null, mfaMethod: "email" }).where(eq(usersTable.id, req.session.userId!));
   await db.execute(sql`INSERT INTO audit_logs (entity_type, entity_id, action, performed_by, summary) SELECT 'User', id, 'MFA_DISABLED', email, 'Two-step sign-in turned off by the user' FROM users WHERE id = ${req.session.userId!}`).catch(() => {});
   res.json({ ok: true, message: "MFA disabled" });
 });
@@ -561,7 +536,7 @@ router.get("/auth/sso/callback", async (req, res): Promise<void> => {
     await db.update(usersTable).set({ azureId: me.id }).where(eq(usersTable.id, user.id));
     // r98: second step after Microsoft — when switched on in Admin › Settings › Microsoft SSO, or required for this person
     if (await ssoMfaOn() || await mfaRequiredFor(user.userType, user)) {
-      const totp = user.mfaEnabled && user.mfaMethod !== "email" && !!user.mfaSecret;
+      const totp = false;   // 2.41 (ITH-252): second step after Microsoft is a code by email only
       if (totp || await mailReady()) {
         await new Promise<void>((resolve, reject) => req.session.regenerate(err => err ? reject(err) : resolve()));
         req.session.pendingMfaUserId = user.id; req.session.pendingMfaMethod = totp ? "totp" : "email";

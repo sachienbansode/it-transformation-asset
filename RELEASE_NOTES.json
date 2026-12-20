@@ -1,4 +1,9 @@
 {
+ "2.41": [
+  "Two-step sign-in uses a code by email only. Authenticator apps (Microsoft / Google Authenticator) are switched off: people sign in with their Microsoft 365 account (or IT Hub password) and, when two-step sign-in is on or required, enter a 6-digit code emailed to them.",
+  "Anyone who had set up an authenticator app keeps two-step sign-in, now with a code by email; the app secret is removed, the change is in the audit trail and they get a notice in IT Hub.",
+  "Fix: personal notifications (USB access decisions, SOC alerts, policy reminders, this notice) now show in each person's bell; people can mark read or remove only their own."
+ ],
  "2.40": [
   "Agent intervals set by the administrator (NIYTRI Agent › Agent Settings): health report every 5–240 minutes, online signal & push notifications every 1–10 minutes, installed-software list every 6–168 hours. Computers re-schedule themselves at their next report; online status follows the chosen signal interval.",
   "Load on each computer shown in Agent Settings: reports and signals per day, estimated CPU per day, and the measured time, CPU and memory each computer reports for the agent itself.",

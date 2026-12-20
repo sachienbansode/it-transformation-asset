@@ -211,7 +211,7 @@ export default function Profile() {
               label="Account Created"
               value={profile?.createdAt ? fmtDate(profile.createdAt) : null}
             />
-            <FieldRow label="MFA Status" value={profile?.mfaEnabled ? `Enabled (${(profile as any).mfaMethod === "email" ? "code by email" : "authenticator app"})` : "Disabled"} />
+            <FieldRow label="MFA Status" value={profile?.mfaEnabled ? "Enabled (code by email)" : "Disabled"} />
           </div>
         </CardContent>
       </Card>
