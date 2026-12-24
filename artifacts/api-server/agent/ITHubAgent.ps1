@@ -9,7 +9,7 @@
 #>
 param([switch]$Collect, [switch]$UsageMonitor, [switch]$Pulse, [switch]$Once)
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '1.6.0'
+$AgentVersion = '1.6.1'
 $Root = Join-Path $env:ProgramData 'ITHubAgent'
 $UsageDir = Join-Path $Root 'usage'
 $ConfigFile = Join-Path $Root 'config.json'      # readable by users (URL, settings)
@@ -426,9 +426,9 @@ try {
   if ($r.newToken) { Save-NewToken ([string]$r.newToken) }
   # 1.5.0 (ITH-233) NIYTRI device policies, applied as SYSTEM: screen lock, USB storage, Remote Desktop, Guest, autorun,
   # firewall, website block / allow lists (Chrome, Edge, Firefox). Each item reports ok or the error back to IT Hub.
-  # 1.6.0: settings unchanged and applied OK in the last 6 hours -> nothing to do (keeps each run light)
+  # 1.6.1: settings unchanged and applied OK in the last 3 hours -> nothing to do (keeps each run light)
   $pf0 = Join-Path $Root 'policy-state.json'; $prev = Try-Get { Get-Content $pf0 -Raw | ConvertFrom-Json }
-  $samePolicy = $r.enforce -and $prev -and $prev.hash -eq "$($r.enforce.hash)" -and $prev.ok -and ((Get-Date) - [datetime]$prev.at).TotalHours -lt 6 -and -not $r.enforce.usbUntil
+  $samePolicy = $r.enforce -and $prev -and $prev.hash -eq "$($r.enforce.hash)" -and $prev.ok -and ((Get-Date) - [datetime]$prev.at).TotalHours -lt 3 -and -not $r.enforce.usbUntil
   if ($r.enforce -and -not $samePolicy) {
     $e = $r.enforce; $res = [ordered]@{}
     function Set-Reg([string]$path, [string]$name, $value, [string]$type = 'DWord') { if (-not (Test-Path $path)) { New-Item -Path $path -Force | Out-Null }; New-ItemProperty -Path $path -Name $name -Value $value -PropertyType $type -Force | Out-Null }

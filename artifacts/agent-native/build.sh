@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# NIYTRI Agent (native) — build niytri-agent.exe and NiytriAgent.msi on Linux (Go + msitools/wixl). Usage: bash build.sh 2.0.0
+# NIYTRI Agent (native) — build niytri-agent.exe and NiytriAgent.msi on Linux (Go + msitools/wixl). Usage: bash build.sh 2.0.1
 # Output: ../api-server/agent/NiytriAgent.msi (served by IT Hub in the installer zip). Sign both files here once the
 # NIYTRI code-signing certificate is available (signtool / osslsigncode) before building the MSI and after.
 set -euo pipefail
-VER="${1:-2.0.0}"; cd "$(dirname "$0")"
+VER="${1:-2.0.1}"; cd "$(dirname "$0")"
 mkdir -p ../third_party && cd ../third_party
 [ -d sys ] || { git clone -q https://github.com/golang/sys.git sys && git -C sys checkout -q v0.30.0; }
 [ -d wmi ] || { git clone -q https://github.com/yusufpapurcu/wmi.git wmi && git -C wmi checkout -q v1.2.4; }

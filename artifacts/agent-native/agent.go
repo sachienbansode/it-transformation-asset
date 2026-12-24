@@ -226,10 +226,10 @@ func (a *Agent) Checkin() error {
 	return nil
 }
 
-// apply device policy only when it changed, failed last time, or every 6 hours (keeps runs light)
+// apply device policy only when it changed, failed last time, or every 3 hours (keeps runs light)
 func (a *Agent) applyPolicy(e *Enforce) {
 	prevAt, _ := time.Parse(time.RFC3339, a.st.PolicyAt)
-	if e.Hash == a.st.PolicyHash && a.st.PolicyOK && time.Since(prevAt) < 6*time.Hour && e.USBUntil == "" {
+	if e.Hash == a.st.PolicyHash && a.st.PolicyOK && time.Since(prevAt) < 3*time.Hour && e.USBUntil == "" {
 		return
 	}
 	res := a.P.ApplyPolicy(e)
