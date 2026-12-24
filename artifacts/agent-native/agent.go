@@ -12,7 +12,7 @@ import (
 type Platform interface {
 	DataDir() string
 	Log(format string, a ...any)
-	ReadConfig() (serverURL, installKey string)   // written by the MSI (HKLM\SOFTWARE\NIYTRI\Agent)
+	ReadConfig() (serverURL, installKey string) // written by the MSI (HKLM\SOFTWARE\NIYTRI\Agent)
 	ClearInstallKey()
 	LoadToken() (string, error)
 	SaveToken(t string) error
@@ -24,11 +24,16 @@ type Platform interface {
 	RevertUSBIfDue(st *State) bool
 	Notify(m Msg)
 	Uninstall() error
+	WatchUSB(stop <-chan struct{}, emit func(RawUSB)) // 2.1.0: until stop is closed
+	ConsoleUser() string                              // Windows user signed in at the computer
 	LoadState() (State, error)
 	SaveState(st State) error
 }
 
-type CPUMark struct{ At time.Time; CPUSec float64 }
+type CPUMark struct {
+	At     time.Time
+	CPUSec float64
+}
 
 type Agent struct {
 	P       Platform
@@ -39,9 +44,12 @@ type Agent struct {
 	stop    chan struct{}
 	cpu     CPUMark
 	stopped bool
+	usb     *usbLog
 }
 
-func NewAgent(p Platform) *Agent { return &Agent{P: p, kick: make(chan struct{}, 1), stop: make(chan struct{})} }
+func NewAgent(p Platform) *Agent {
+	return &Agent{P: p, kick: make(chan struct{}, 1), stop: make(chan struct{})}
+}
 
 var errRemoved = errors.New("device removed in IT Hub")
 
@@ -100,6 +108,7 @@ func (a *Agent) Init() error {
 		a.P.Log("Enrolled as device %d", r.AgentID)
 	}
 	a.c = newClient(a.st.URL, tok)
+	a.usb = newUSBLog(a)
 	if a.st.CheckinMinutes < 5 {
 		a.st.CheckinMinutes = 15
 	}
@@ -111,8 +120,20 @@ func (a *Agent) Init() error {
 
 func newDeviceID() string { n := nonce(); return n }
 
-func (a *Agent) Kick() { select { case a.kick <- struct{}{}: default: } }
-func (a *Agent) Stop() { a.mu.Lock(); if !a.stopped { a.stopped = true; close(a.stop) }; a.mu.Unlock() }
+func (a *Agent) Kick() {
+	select {
+	case a.kick <- struct{}{}:
+	default:
+	}
+}
+func (a *Agent) Stop() {
+	a.mu.Lock()
+	if !a.stopped {
+		a.stopped = true
+		close(a.stop)
+	}
+	a.mu.Unlock()
+}
 
 // Run: health report every CheckinMinutes, online signal every PulseMinutes; both admin-set in IT Hub.
 func (a *Agent) Run() {
@@ -122,6 +143,9 @@ func (a *Agent) Run() {
 	for {
 		if a.P.RevertUSBIfDue(&a.st) {
 			_ = a.P.SaveState(a.st)
+		}
+		if !a.st.Paused {
+			a.usb.Flush(false)
 		}
 		now := time.Now()
 		if !a.st.Paused && !now.Before(nextCheckin) {
@@ -155,6 +179,9 @@ func (a *Agent) Run() {
 				if r.Paused != a.st.Paused {
 					a.st.Paused = r.Paused
 					_ = a.P.SaveState(a.st)
+					if r.Paused {
+						a.usb.Set(false)
+					}
 					a.P.Log("Agent %s by IT", map[bool]string{true: "paused", false: "resumed"}[r.Paused])
 					if !r.Paused {
 						nextCheckin = time.Now()
@@ -215,6 +242,8 @@ func (a *Agent) Checkin() error {
 	if r.Paused {
 		a.st.Paused = true
 	}
+	// 2.1.0: USB file activity, switched on / off by IT Hub (Agent Settings › Data collection)
+	a.usb.Set(r.UsbFileLog && !a.st.Paused)
 	if r.Enforce != nil {
 		a.applyPolicy(r.Enforce)
 	}
@@ -260,6 +289,10 @@ func (a *Agent) Pulse() (PulseResp, error) {
 // selfRemove: tell IT Hub, then uninstall the MSI (the agent runs as SYSTEM, so this works without the user)
 func (a *Agent) selfRemove(why string) {
 	a.P.Log("Removing the agent: %s", why)
+	if a.usb != nil {
+		a.usb.Set(false)
+		a.usb.Flush(true)
+	}
 	_ = a.c.call("POST", "/agent/v1/uninstalling", map[string]any{"reason": why}, nil, true)
 	if err := a.P.Uninstall(); err != nil {
 		a.P.Log("Uninstall failed: %v", err)

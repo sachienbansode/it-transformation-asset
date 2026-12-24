@@ -28,6 +28,8 @@ SELECT * FROM (VALUES ('Run', 'Keep the lights on — operations & maintenance',
   ('Transform', 'Strategic & innovation initiatives', '#9333ea', 3)) v(n, d, c, s) WHERE NOT EXISTS (SELECT 1 FROM kpi_categories);
 INSERT INTO kpi_settings (approval_enabled, scoring_model, default_weightage_type, allow_cto_override)
 SELECT false, 'percentage', 'equal', true WHERE NOT EXISTS (SELECT 1 FROM kpi_settings);
+-- 2.44: a new client hands out the MSI agent (existing servers stay on PowerShell until switched in Agent Settings)
+UPDATE settings SET value = '"msi"'::jsonb WHERE key = 'assetAgent.installer';
 -- a new client starts with no deployment history (deploy.sh records the first one)
 TRUNCATE schema_migrations, app_deployments RESTART IDENTITY;
 SQL

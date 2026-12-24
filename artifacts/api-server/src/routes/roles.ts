@@ -34,6 +34,7 @@ export const MODULES = [
   { key: "policies", label: "Policy Register (publish policies, track consent)", group: "Policies & Consent" },
   { key: "soc", label: "NIYTRI SOC (view = auditor, edit = analyst, admin = SOC settings, device policy, usage reports)", group: "NIYTRI SOC" },
   { key: "agent", label: "NIYTRI agent administration (agent settings, installation keys, download)", group: "NIYTRI SOC" },
+  { key: "usb_files", label: "USB file activity (files written, renamed or deleted on USB drives; large-copy alerts)", group: "NIYTRI SOC" },   // 2.44
   { key: "kpis", label: "KPI Management", group: "KPI & Reporting" },
   { key: "kpi_dashboard", label: "KPI Dashboard", group: "KPI & Reporting" },
   { key: "reports", label: "PPT Reports", group: "KPI & Reporting" },

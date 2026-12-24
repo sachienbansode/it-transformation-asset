@@ -1,7 +1,7 @@
 package main
 
 // Version of the native agent. 2.x = native (Windows service + MSI); 1.x = PowerShell agent.
-var Version = "2.0.1"
+var Version = "2.1.0"
 
 type EnrolResp struct {
 	Token          string `json:"token"`
@@ -35,6 +35,7 @@ type CheckinResp struct {
 	Enforce        *Enforce `json:"enforce"`
 	Paused         bool     `json:"paused"`
 	Uninstall      bool     `json:"uninstall"`
+	UsbFileLog     bool     `json:"usbFileLog"`
 	LatestNative   string   `json:"latestNativeVersion"`
 	NativeSha256   string   `json:"nativeSha256"`
 }

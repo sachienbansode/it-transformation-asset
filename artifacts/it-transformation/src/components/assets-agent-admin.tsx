@@ -75,6 +75,10 @@ function AgentSettingsCard() {
         <div><Label className="text-xs">Raise incidents for health items</Label>
           <select disabled={!ed} className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={f.autoTicket} onChange={e => setF({ ...f, autoTicket: e.target.value })}>
             <option value="all">Warnings and critical</option><option value="critical">Critical only</option><option value="off">Never (IT raises them)</option></select></div>
+        <div><Label className="text-xs">Installer handed out with installation keys</Label>
+          <select disabled={!ed} className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={f.installer} onChange={e => setF({ ...f, installer: e.target.value })} data-testid="agent-set-installer">
+            <option value="msi">NIYTRI Agent 2 — MSI, Windows service (no PowerShell)</option><option value="powershell">NIYTRI Agent 1 — PowerShell scripts</option></select>
+          <div className="text-[10px] text-muted-foreground">Computers already installed keep their agent. Installing the MSI over agent 1 keeps the same device.</div></div>
         <div className="flex items-center gap-3 sm:col-span-2 rounded-lg border p-3"><Switch disabled={!ed} checked={!!f.requireSigned} onCheckedChange={v => setF({ ...f, requireSigned: v })} />
           <div><div className="text-sm font-medium">Require signed requests</div><div className="text-xs text-muted-foreground">Refuse devices that do not sign their reports (agent 1.2.0 and later sign). Switch on once every device runs 1.2.0+.</div></div></div>
       </div>

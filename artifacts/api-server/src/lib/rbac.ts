@@ -41,6 +41,7 @@ export const can = (a: Access, module: string, level: "read" | "write") => a.isA
 
 /* Path → module. First match wins; null = any signed-in user (still subject to the route's own checks). */
 const RULES: [RegExp, string | null][] = [
+  [/^\/usb-files(\/|$)/, "usb_files"],   // 2.44 USB file activity (Super Admin or USB Activity Reviewer)
   [/^\/my-assets(\/|$)/, null],
   [/^\/compliance-/, "compliance"],          // Audit & Compliance
   [/^\/asset-lifecycle\/model$/, null],

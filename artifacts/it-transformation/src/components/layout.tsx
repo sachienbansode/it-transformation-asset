@@ -149,6 +149,7 @@ const AGENT_ITEMS = [
   { href: "/agent/status", label: "Policy Status", icon: Monitor, module: "agent" },
   { href: "/agent/report", label: "Compliance Report", icon: AgRep, module: "agent" },
   { href: "/agent/usb", label: "USB Access Requests", icon: AgUsb, module: "agent" },
+  { href: "/agent/usb-files", label: "USB File Activity", icon: AgUsb, module: "usb_files" },   // 2.44
   { href: "/agent/notify", label: "Notifications to Computers", icon: AgBell, module: "agent" },
   { href: "/asset-agents/collection", label: "Data Collection", icon: SocDb, module: "agent|soc" },
   { href: "/asset-agents/settings", label: "Agent Settings", icon: SocCog, module: "agent" },
@@ -240,6 +241,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const [location, navigate] = useLocation();
   const { user, logout, isAdmin, isHR, canAccess, moduleOn } = useAuth();
   const pageOff = (() => { const g = moduleOfHref(location); return g && !moduleOn(g) ? g : null; })();
+  // 2.43: home page (Executive Dashboard) switched off -> open the first page that is on, instead of a dead end
+  const homeAlt = ["/assets", "/kpi-dashboard", "/checklist", "/my-policies"].find(h => { const g = moduleOfHref(h); return !g || moduleOn(g); }) || "/my-policies";
+  useEffect(() => { if (location === "/" && pageOff) navigate(homeAlt, { replace: true }); }, [location, pageOff, homeAlt]);
   const { unit, cycle } = useCurrency();
   const { theme, toggleTheme } = useTheme();
   const { toast } = useToast();
@@ -616,7 +620,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 <Link href="/admin" className="text-primary font-medium hover:underline">Admin › Settings › Branding</Link>
               </div>)}
             {moduleOn("itsm") && <MajorIncidentBanner />}
-            {pageOff ? <div className="max-w-lg mx-auto mt-16 rounded-xl border p-6 text-center space-y-2" data-testid="module-off"><div className="text-lg font-semibold">This module is switched off</div><div className="text-sm text-muted-foreground">The administrator has switched it off for everyone. It comes back, with all its data, when it is switched on again (Admin › Settings › Modules).</div><Link href="/" className="text-sm text-primary hover:underline">Go to the home page</Link></div> : children}
+            {pageOff ? <div className="max-w-lg mx-auto mt-16 rounded-xl border p-6 text-center space-y-2" data-testid="module-off"><div className="text-lg font-semibold">This module is switched off</div><div className="text-sm text-muted-foreground">The administrator has switched it off for everyone. It comes back, with all its data, when it is switched on again (Admin › Settings › Modules).</div><Link href={homeAlt} className="text-sm text-primary hover:underline">Go to the home page</Link></div> : children}
             <ForcePasswordChange />
             {moduleOn("policies") && <PolicyGate />}
             {moduleOn("chats") && <ChatPopup />}

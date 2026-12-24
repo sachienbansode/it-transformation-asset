@@ -469,3 +469,63 @@ function PushDetail({ r, onClose }: { r: any; onClose: () => void }) {
         <td className="p-1.5">{x.deliveredAt ? fmtDateTime(x.deliveredAt) : new Date(x.expiresAt).getTime() < Date.now() ? <span className="text-muted-foreground">expired — computer was off</span> : <span className="text-amber-700">waiting (updates to 1.6 or comes online)</span>}</td></tr>)}</tbody></table>
   </DialogContent></Dialog>;
 }
+
+/* ─── 2.44 (ITH-258) USB file activity ─── */
+const UA: Record<string, string> = { created: "Copied / written", modified: "Changed", renamed: "Renamed", deleted: "Deleted" };
+const UAC: Record<string, string> = { created: "text-blue-700 dark:text-blue-300", modified: "text-amber-700", renamed: "text-slate-600", deleted: "text-red-600" };
+const fmtBytes = (b: any) => { const n = Number(b); if (!Number.isFinite(n) || b === null || b === undefined) return "—"; if (n < 1024) return `${n} B`; if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`; if (n < 1073741824) return `${(n / 1048576).toFixed(1)} MB`; return `${(n / 1073741824).toFixed(2)} GB`; };
+export function AgentUsbFiles() {
+  const { toast } = useToast(); const qc = useQueryClient();
+  const qs0 = new URLSearchParams(typeof window !== "undefined" ? window.location.search : "");
+  const [from, setFrom] = useState(istDay(6)); const [to, setTo] = useState(istDay()); const [q, setQ] = useState(""); const [action, setAction] = useState("");
+  const [agent, setAgent] = useState(qs0.get("agent") || ""); const [page, setPage] = useState(1); const [edit, setEdit] = useState<any>(null);
+  const params = { from, to, q, action, agent, page: String(page) };
+  const { data, isLoading } = useQuery<any>({ queryKey: ["usb-files", params], queryFn: () => apiFetch(`/usb-files?${new URLSearchParams(params)}`) });
+  const ref = useRef<HTMLDivElement>(null);
+  const rows: any[] = data?.rows || []; const s = data?.summary || {}; const set = data?.settings || {};
+  const pages = Math.max(1, Math.ceil((data?.total || 0) / (data?.size || 100)));
+  const COLS: [string, string][] = [["When", "when"], ["Computer", "hostname"], ["Employee", "employee"], ["Windows user", "winUser"], ["Action", "act"], ["File", "path"], ["Renamed from", "oldPath"], ["Size", "sz"], ["Drive", "drive"], ["Label", "label"], ["USB model", "model"], ["USB serial", "devSerial"]];
+  const exportCsv = async () => {
+    const all: any = await apiFetch(`/usb-files?${new URLSearchParams({ ...params, all: "1" })}`);
+    csvDl((all.rows || []).map((r: any) => ({ ...r, when: fmtDateTime(r.at), act: UA[r.action] || r.action, sz: r.size ?? "" })), COLS, "USB_file_activity");
+  };
+  const saveSet = async () => {
+    try { await apiFetch("/usb-files/settings", { method: "PUT", headers: { "X-No-Confirm": "1" }, body: JSON.stringify({ mb: Number(edit.mb), files: Number(edit.files), minutes: Number(edit.minutes) }) }); setEdit(null); qc.invalidateQueries({ queryKey: ["usb-files"] }); toast({ title: "Large-copy alert saved" }); }
+    catch (e: any) { toast({ title: "Not saved", description: e.message, variant: "destructive" }); }
+  };
+  const reset = (f: () => void) => { f(); setPage(1); };
+  return <div className="space-y-3 max-w-7xl bg-background" ref={ref} data-testid="usb-files">
+    <Head icon={Usb} title="USB File Activity" sub="Files written, renamed or deleted on USB drives — file name, folder, size, time, drive and Windows user. File contents are never collected. Files read from a USB drive are not recorded (Windows does not report reads)."
+      right={<div className="flex gap-2"><PdfButton target={ref} name="USB_file_activity" title="NIYTRI Agent — USB file activity" subtitle={`${from} to ${to}`} label="PDF" /><Button size="sm" variant="outline" className="gap-1" onClick={exportCsv} data-testid="usb-files-csv"><Download className="w-4 h-4" />Excel (CSV)</Button></div>} />
+    {data?.off && <div className="rounded-md border border-amber-300 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm" data-testid="usb-files-off">Collection is switched off (Agent Settings › Data collection › Files copied to USB drives). Nothing is collected and what was collected is hidden.</div>}
+    <div className="grid grid-cols-2 md:grid-cols-5 gap-2">{[["Files written", s.written ?? 0], ["Data written", fmtBytes(s.bytes ?? 0)], ["All changes", s.events ?? 0], ["Computers", s.computers ?? 0], ["USB drives", s.drives ?? 0]].map(([l, v]) =>
+      <div key={l as string} className="rounded-md border p-2.5"><div className="text-[11px] text-muted-foreground">{l}</div><div className="text-lg font-semibold">{v as any}</div></div>)}</div>
+    <div className="flex flex-wrap gap-2 items-center"><Input type="date" className="w-40" value={from} max={to} onChange={e => reset(() => setFrom(e.target.value))} /><span className="text-xs text-muted-foreground">to</span><Input type="date" className="w-40" value={to} min={from} onChange={e => reset(() => setTo(e.target.value))} />
+      <select className="h-9 rounded-md border bg-background px-2 text-sm" value={agent} onChange={e => reset(() => setAgent(e.target.value))} data-testid="usb-files-device"><option value="">All computers</option>{(data?.devices || []).map((d: any) => <option key={d.value} value={d.value}>{d.label}</option>)}</select>
+      <select className="h-9 rounded-md border bg-background px-2 text-sm" value={action} onChange={e => reset(() => setAction(e.target.value))}><option value="">All actions</option>{Object.entries(UA).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+      <div className="relative flex-1 min-w-[220px]"><Search className="w-4 h-4 absolute left-2.5 top-2.5 text-muted-foreground" /><Input className="pl-8" placeholder="File, folder, user, computer, USB serial…" value={q} onChange={e => reset(() => setQ(e.target.value))} data-testid="usb-files-q" /></div></div>
+    {(data?.alerts || []).length > 0 && <Card><CardContent className="p-0 overflow-x-auto"><div className="px-3 pt-3 text-sm font-semibold text-red-600">Large copies ({data.alerts.length})</div><table className="w-full text-sm" data-testid="usb-files-alerts">
+      <thead><tr className="text-left text-[11px] uppercase tracking-wider text-muted-foreground border-b"><th className="p-2.5">Raised</th><th className="p-2.5">Computer</th><th className="p-2.5">Windows user</th><th className="p-2.5">What</th></tr></thead>
+      <tbody>{data.alerts.map((a: any) => <tr key={a.id} className="border-b last:border-0 cursor-pointer hover:bg-muted/40" onClick={() => reset(() => setAgent(String(a.agentId)))}><td className="p-2.5 text-xs whitespace-nowrap">{fmtDateTime(a.createdAt)}</td><td className="p-2.5 text-xs">{a.hostname}</td><td className="p-2.5 text-xs">{a.winUser || "—"}</td><td className="p-2.5 text-xs">{a.reason}</td></tr>)}</tbody></table></CardContent></Card>}
+    {(data?.top || []).length > 0 && !agent && <Card><CardContent className="p-0 overflow-x-auto"><div className="px-3 pt-3 text-sm font-semibold">Most written to USB</div><table className="w-full text-sm" data-testid="usb-files-top">
+      <thead><tr className="text-left text-[11px] uppercase tracking-wider text-muted-foreground border-b"><th className="p-2.5">Computer</th><th className="p-2.5">Employee</th><th className="p-2.5">Files</th><th className="p-2.5">Data</th><th className="p-2.5">Last</th></tr></thead>
+      <tbody>{data.top.map((t: any) => <tr key={t.agentId} className="border-b last:border-0 cursor-pointer hover:bg-muted/40" onClick={() => reset(() => setAgent(String(t.agentId)))}><td className="p-2.5 text-xs">{t.hostname}</td><td className="p-2.5 text-xs">{t.employee || "—"}</td><td className="p-2.5 text-xs">{t.files}</td><td className="p-2.5 text-xs">{fmtBytes(t.bytes)}</td><td className="p-2.5 text-xs">{fmtDateTime(t.lastAt)}</td></tr>)}</tbody></table></CardContent></Card>}
+    <Card><CardContent className="p-0 overflow-x-auto"><table className="w-full text-sm" data-testid="usb-files-rows">
+      <thead><tr className="text-left text-[11px] uppercase tracking-wider text-muted-foreground border-b"><th className="p-2.5">When</th><th className="p-2.5">Computer / user</th><th className="p-2.5">Action</th><th className="p-2.5">File on the USB drive</th><th className="p-2.5">Size</th><th className="p-2.5">USB drive</th></tr></thead>
+      <tbody>{isLoading && <tr><td colSpan={6} className="p-6 text-center text-muted-foreground">Loading…</td></tr>}
+        {rows.map(r => <tr key={r.id} className="border-b last:border-0 align-top"><td className="p-2.5 text-xs whitespace-nowrap">{fmtDateTime(r.at)}</td>
+          <td className="p-2.5 text-xs">{r.hostname}<div className="text-muted-foreground">{[r.winUser, r.employee].filter(Boolean).join(" · ") || "—"}</div></td>
+          <td className={cn("p-2.5 text-xs whitespace-nowrap font-medium", UAC[r.action])}>{UA[r.action] || r.action}</td>
+          <td className="p-2.5 text-xs break-all">{r.path}{r.oldPath && <div className="text-muted-foreground">from {r.oldPath}</div>}</td>
+          <td className="p-2.5 text-xs whitespace-nowrap">{fmtBytes(r.size)}</td>
+          <td className="p-2.5 text-xs">{[r.drive, r.label].filter(Boolean).join(" ")}<div className="text-muted-foreground">{[r.model, r.devSerial && `SN ${r.devSerial}`].filter(Boolean).join(" · ")}</div></td></tr>)}
+        {!isLoading && !rows.length && <tr><td colSpan={6} className="p-8 text-center text-muted-foreground">Nothing in this period.</td></tr>}</tbody></table></CardContent></Card>
+    <Pager page={Math.min(page, pages)} pages={pages} total={data?.total || 0} size={data?.size || 100} onPage={setPage} />
+    <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-2" data-testid="usb-files-rule">Large-copy alert: more than <b>{set.mb} MB</b> or <b>{set.files} files</b> written to USB within <b>{set.minutes} minutes</b> — the Super Admin and USB Activity Reviewers are notified.
+      {data?.canEdit && <Button size="sm" variant="link" className="h-auto p-0" onClick={() => setEdit({ ...set })} data-testid="usb-files-rule-edit">Change</Button>}
+      <span>Needs NIYTRI Agent 2.1 or later (MSI). Employees excluded from optional data are not collected or shown.</span></div>
+    <Dialog open={!!edit} onOpenChange={o => !o && setEdit(null)}><DialogContent><DialogHeader><DialogTitle>Large-copy alert</DialogTitle><DialogDescription>Raise an alert when one computer writes more than this to USB within the window.</DialogDescription></DialogHeader>
+      {edit && <div className="grid grid-cols-3 gap-2">{[["mb", "MB"], ["files", "Files"], ["minutes", "Minutes"]].map(([k, l]) => <div key={k}><div className="text-xs mb-1">{l}</div><Input type="number" value={edit[k]} onChange={e => setEdit({ ...edit, [k]: e.target.value })} data-testid={`usb-rule-${k}`} /></div>)}</div>}
+      <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setEdit(null)}>Cancel</Button><Button onClick={saveSet} data-testid="usb-rule-save">Save</Button></div></DialogContent></Dialog>
+  </div>;
+}

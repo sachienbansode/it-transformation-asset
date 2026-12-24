@@ -14,9 +14,10 @@ export const COLLECTION_ITEMS = [
   { key: "software", label: "Installed software", what: "Software list for licence and software-policy checks", mandatory: false },
   { key: "network", label: "Network details", what: "Device IP address", mandatory: false },
   { key: "lockEvents", label: "Screen lock / unlock", what: "When the screen was locked and unlocked", mandatory: false },
+  { key: "usbFiles", label: "Files copied to USB drives", what: "File name, folder, size and time of files written, renamed or deleted on USB drives, with the drive and Windows user (never file contents) — native agent 2.1+", mandatory: false },
 ] as const;
-export type Collection = { usage: boolean; apps: boolean; software: boolean; network: boolean; lockEvents: boolean };
-const DEF: Collection = { usage: true, apps: true, software: true, network: true, lockEvents: true };
+export type Collection = { usage: boolean; apps: boolean; software: boolean; network: boolean; lockEvents: boolean; usbFiles: boolean };
+const DEF: Collection = { usage: true, apps: true, software: true, network: true, lockEvents: true, usbFiles: true };
 
 let cache: { at: number; c: Collection } | null = null;
 export async function collection(): Promise<Collection> {

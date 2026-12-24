@@ -1,4 +1,12 @@
 {
+ "2.44": [
+  "USB file activity (NIYTRI Agent › USB File Activity): the native agent 2.1 records files written, renamed or deleted on USB drives — file name, folder, size, time, drive label / serial / model and the Windows user. File contents are never collected; files read from a USB drive are not recorded (Windows does not report reads). Search, filters, Excel (CSV) and PDF; exports are audited.",
+  "Large-copy alert: more than 500 MB or 200 files written to USB by one computer within 60 minutes (Super Admin can change it) notifies the Super Admin and USB Activity Reviewers and is kept in the Agent Audit Trail.",
+  "Super Admin only by default; new role \"USB Activity Reviewer\" (view only). Switched on / off under Agent Settings › Data collection (\"Files copied to USB drives\"); employees excluded from optional data are neither collected nor shown.",
+  "Agent Settings: choose the installer handed out with installation keys — NIYTRI Agent 2 (MSI) or NIYTRI Agent 1 (PowerShell). Servers already running stay on PowerShell until switched; new client databases start with the MSI.",
+  "Fix: when IT – Drishti is switched off, the Super Admin's home page opens Asset Dashboard instead of the \"module is switched off\" message.",
+  "NIYTRI Agent 2.1.0 (MSI): USB file activity; ejecting a USB drive is never blocked by the agent."
+ ],
  "2.43": [
   "Device policies are re-checked and re-applied every 3 hours (was 6), so a setting changed locally on a computer (for example USB turned back on) is put back sooner. PowerShell agent 1.6.1 (updates itself) and native agent 2.0.1 (MSI)."
  ],

@@ -351,7 +351,7 @@ publicAgentRouter.post("/agent/v1/checkin", wrap(async (req, res) => {
     newToken = crypto.randomBytes(32).toString("hex");
     await db.execute(sql`UPDATE asset_agents SET token_next_hash = ${sha(newToken)} WHERE id = ${ag.id}`);
   }
-  res.json({ ok: true, state, newToken, checkinMinutes: st.checkinMinutes, pulseMinutes: st.pulseMinutes, softwareHours: st.softwareHours, trackApps: track.apps, trackUsage: track.usage, sendSoftware: col.software && swDue && !Array.isArray(req.body?.software), collectLocks: col.lockEvents,
+  res.json({ ok: true, state, newToken, checkinMinutes: st.checkinMinutes, pulseMinutes: st.pulseMinutes, softwareHours: st.softwareHours, trackApps: track.apps, trackUsage: track.usage, sendSoftware: col.software && swDue && !Array.isArray(req.body?.software), collectLocks: col.lockEvents, usbFileLog: col.usbFiles,   // 2.44 native agent 2.1+
     // 2.35: settings from NIYTRI Agent device policies (+ the SOC screen-lock rule when no policy sets it)
     enforce: await (async () => { const comp: any = await import("../lib/compliance").then(m => m.enforcement(ag.platform)).catch(() => ({}));
       return (await import("../lib/agent-policies").then(m => m.policyFor(ag.id, comp.screenLockSecs || null)).catch(e => { console.error("agent policy", e?.message); return null; })) || comp; })(),
@@ -407,6 +407,17 @@ publicAgentRouter.post("/agent/v1/uninstalling", wrap(async (req, res) => {
   await db.execute(sql`UPDATE asset_agent_alerts SET closed_at = now() WHERE agent_id = ${ag.id} AND closed_at IS NULL`);
   void logAuditSafe(ag.id, "agent_uninstalled", `Device ${ag.hostname}: agent uninstalled itself — ${why}`);
   res.json({ ok: true });
+}));
+
+/** 2.44 (ITH-258): USB file activity from the native agent — files written, renamed or deleted on USB drives
+ *  (name, folder, size, time, drive, Windows user; never contents). At most 500 per call; repeats are ignored. */
+publicAgentRouter.post("/agent/v1/usb-events", wrap(async (req, res) => {
+  const ag = await agentFromToken(req);
+  if (!ag) return fail(res, 401, "Unknown device token — enrol again");
+  if (ag.status === "Revoked") return fail(res, 410, "This device was removed from IT Hub — uninstall the agent");
+  if (limited(`usbf:${ag.id}`, 20, 60_000)) return fail(res, 429, "Too often");
+  const r = await import("./agent-usb-files").then(m => m.ingest(ag, req.body));
+  res.json({ ok: true, ...r });
 }));
 
 /** 2.35: the device reports which policy settings it applied */
@@ -963,6 +974,8 @@ router.post("/asset-agent-codes/:id/share", requireAuth, wrap(async (req, res) =
 
 /* ── agent files on this server (always the current release) ─────────────── */
 /** 2.42: the native agent MSI, when it is on this server (artifacts/api-server/agent/NiytriAgent.msi) */
+/** 2.44: which installer goes out with keys (Agent Settings) — MSI (agent 2) or PowerShell (agent 1) */
+export async function installerKind() { const [r] = rowsOf(await db.execute(sql`SELECT value FROM settings WHERE key = 'assetAgent.installer'`)); let v: any = r?.value; if (typeof v === "string") { try { v = JSON.parse(v); } catch { /* keep */ } } return v === "powershell" ? "powershell" : "msi"; }
 export function nativeMsi() { const d = agentDir(); return !!d && fs.existsSync(path.join(d, "NiytriAgent.msi")); }
 const PKG = ["NiytriAgent.msi", "ITHubAgent.ps1", "Install-ITHubAgent.ps1", "Uninstall-ITHubAgent.ps1", "install.cmd", "README.txt", "niytri.ico", "tray.ico"];
 const isBin = (f: string) => /\.(ico|msi)$/i.test(f);
@@ -991,7 +1004,7 @@ function agentServerUrl() { const u = String(process.env.AGENT_SERVER_URL || pro
 async function sendPackage(req: Request, res: Response, c: any, code: string) {
   const { ZipStream } = await import("../lib/zip");
   // 2.42 (ITH-255): native agent — MSI + a double-click installer that runs msiexec (Windows asks for admin rights); no PowerShell
-  if (nativeMsi()) {
+  if (nativeMsi() && await installerKind() === "msi") {
     const who = c.kind === "user" ? String(c.user_name || "user").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "") : String(c.label || "bulk").replace(/[^A-Za-z0-9]+/g, "-");
     const folder = `NIYTRI-Agent-${who}`; const key = code.match(/.{4}/g)!.join("-");
     const base = (process.env.APP_URL || `${req.protocol}://${req.get("host")}`).replace(/\/$/, "");
@@ -1016,7 +1029,7 @@ async function sendPackage(req: Request, res: Response, c: any, code: string) {
   const folder = `ITHubAgent-${who}`;
   res.setHeader("Content-Type", "application/zip"); res.setHeader("Content-Disposition", `attachment; filename="${folder}.zip"`); res.setHeader("Cache-Control", "no-store");
   const zip = new ZipStream(res);
-  for (const f of PKG) await zip.add(`${folder}/${f}`, isBin(f) ? fileBuf(f) : Buffer.from(fileText(req, f), "utf8"));
+  for (const f of PKG.filter(x => x !== "NiytriAgent.msi")) await zip.add(`${folder}/${f}`, isBin(f) ? fileBuf(f) : Buffer.from(fileText(req, f), "utf8"));
   await zip.add(`${folder}/installation-key.txt`, Buffer.from(code.match(/.{4}/g)!.join("-") + "\r\n", "utf8"));
   const dbl = [
     "@echo off",

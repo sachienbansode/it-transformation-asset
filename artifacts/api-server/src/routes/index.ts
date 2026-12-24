@@ -7,6 +7,7 @@ import socRouter from "./soc";
 import agentPoliciesRouter from "./agent-policies";
 import agentUsbRouter, { startUsbTimer } from "./agent-usb";
 import agentPushRouter from "./agent-push";
+import agentUsbFilesRouter from "./agent-usb-files";
 import { startSocScan } from "../lib/soc";
 import deviceSupportRouter from "./device-support";
 import deviceDataRouter from "./device-data";
@@ -150,6 +151,7 @@ router.use(socRouter);   // 2.33 NIYTRI SOC
 router.use(agentPoliciesRouter);   // 2.35 NIYTRI Agent
 router.use(agentUsbRouter);   // 2.38 temporary USB access
 router.use(agentPushRouter);   // 2.40 push notifications to computers
+router.use(agentUsbFilesRouter);   // 2.44 USB file activity
 startSocScan();
 startUsbTimer();
 router.use(checklistRouter);
